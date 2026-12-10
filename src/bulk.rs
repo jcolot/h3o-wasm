@@ -8,23 +8,19 @@
 //! Coordinates are passed as flat `Float64Array`s of `[lat, lng, lat, lng, ...]`
 //! in degrees, matching the h3-js argument order.
 
-use geo::{Coord, LineString, Polygon};
-use h3o::{
-    geom::{ContainmentMode, TilerBuilder},
-    CellIndex, LatLng, Resolution,
-};
+use h3o::{CellIndex, LatLng};
 use wasm_bindgen::prelude::*;
 
-fn err(e: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&e.to_string())
-}
+use crate::{
+    cells_in_polygon, check_children,
+    convert::{check_size, resolution},
+    disk_radius,
+    error::Code,
+    uncompact,
+};
 
 pub(crate) fn cell(index: u64) -> Result<CellIndex, JsValue> {
-    CellIndex::try_from(index).map_err(err)
-}
-
-pub(crate) fn resolution(res: u8) -> Result<Resolution, JsValue> {
-    Resolution::try_from(res).map_err(err)
+    Ok(CellIndex::try_from(index).map_err(|_| Code::CellInvalid)?)
 }
 
 fn cells(indexes: &[u64]) -> Result<Vec<CellIndex>, JsValue> {
@@ -35,36 +31,30 @@ fn to_u64(cells: impl IntoIterator<Item = CellIndex>) -> Vec<u64> {
     cells.into_iter().map(u64::from).collect()
 }
 
-fn ring(coords: &[f64]) -> Result<LineString<f64>, JsValue> {
-    if !coords.len().is_multiple_of(2) {
+/// Reads a flat array as `(lat, lng)` points.
+fn ring(coords: &[f64]) -> Result<Vec<(f64, f64)>, JsValue> {
+    let (points, rest) = coords.as_chunks::<2>();
+    if !rest.is_empty() {
         return Err(JsValue::from_str(
             "coordinates must be a flat [lat, lng, ...] array of even length",
         ));
     }
-    Ok(LineString(
-        coords
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&[lat, lng]| Coord { x: lng, y: lat })
-            .collect(),
-    ))
+    if !coords.iter().all(|x| x.is_finite()) {
+        return Err(Code::LatLngDomain.into());
+    }
+    Ok(points.iter().map(|&[lat, lng]| (lat, lng)).collect())
 }
 
 /// Index many points at once. `coords` is `[lat, lng, lat, lng, ...]`.
-#[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn latLngToCellsU64(coords: &[f64], res: u8) -> Result<Vec<u64>, JsValue> {
+pub fn latLngToCellsU64(coords: &[f64], res: f64) -> Result<Vec<u64>, JsValue> {
     let res = resolution(res)?;
-    let _ = ring(coords)?; // length check
-    coords
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&[lat, lng]| {
+    ring(coords)?
+        .into_iter()
+        .map(|(lat, lng)| {
             LatLng::new(lat, lng)
                 .map(|ll| u64::from(ll.to_cell(res)))
-                .map_err(err)
+                .map_err(|_| Code::LatLngDomain.into())
         })
         .collect()
 }
@@ -72,18 +62,15 @@ pub fn latLngToCellsU64(coords: &[f64], res: u8) -> Result<Vec<u64>, JsValue> {
 /// Same semantics as h3-js `polygonToCells` (centroid containment).
 /// `outer` is the exterior ring; `holes` is a flat concatenation of hole rings
 /// whose lengths (in points) are given by `holeSizes`.
-#[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn polygonToCellsU64(
     outer: &[f64],
-    res: u8,
+    res: f64,
     holes: Option<Vec<f64>>,
     holeSizes: Option<Vec<u32>>,
 ) -> Result<Vec<u64>, JsValue> {
     let res = resolution(res)?;
-    let exterior = ring(outer)?;
-
-    let mut interiors = Vec::new();
+    let mut rings = vec![ring(outer)?];
     if let (Some(holes), Some(sizes)) = (holes, holeSizes) {
         let mut offset = 0usize;
         for size in sizes {
@@ -91,52 +78,42 @@ pub fn polygonToCellsU64(
             let slice = holes.get(offset..end).ok_or_else(|| {
                 JsValue::from_str("holeSizes exceed holes length")
             })?;
-            interiors.push(ring(slice)?);
+            rings.push(ring(slice)?);
             offset = end;
         }
     }
-
-    let mut tiler = TilerBuilder::new(res)
-        .containment_mode(ContainmentMode::ContainsCentroid)
-        .build();
-    tiler.add(Polygon::new(exterior, interiors)).map_err(err)?;
-    Ok(to_u64(tiler.into_coverage()))
+    Ok(to_u64(cells_in_polygon(rings, res)?))
 }
 
-#[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn cellToChildrenU64(index: u64, res: u8) -> Result<Vec<u64>, JsValue> {
-    Ok(to_u64(cell(index)?.children(resolution(res)?)))
+pub fn cellToChildrenU64(index: u64, res: f64) -> Result<Vec<u64>, JsValue> {
+    let (cell, res) = (cell(index)?, resolution(res)?);
+    check_size(check_children(cell, res, Code::ResDomain)?)?;
+    Ok(to_u64(cell.children(res)))
 }
 
-#[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn gridDiskU64(index: u64, k: u32) -> Result<Vec<u64>, JsValue> {
-    Ok(to_u64(cell(index)?.grid_disk::<Vec<_>>(k)))
+pub fn gridDiskU64(index: u64, k: f64) -> Result<Vec<u64>, JsValue> {
+    Ok(to_u64(cell(index)?.grid_disk::<Vec<_>>(disk_radius(k)?)))
 }
 
-#[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn compactCellsU64(indexes: &[u64]) -> Result<Vec<u64>, JsValue> {
     let mut cells = cells(indexes)?;
-    CellIndex::compact(&mut cells).map_err(err)?;
+    CellIndex::compact(&mut cells).map_err(Code::from)?;
     Ok(to_u64(cells))
 }
 
-#[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn uncompactCellsU64(
     indexes: &[u64],
-    res: u8,
+    res: f64,
 ) -> Result<Vec<u64>, JsValue> {
-    Ok(to_u64(CellIndex::uncompact(
-        cells(indexes)?,
-        resolution(res)?,
-    )))
+    let res = resolution(res)?;
+    Ok(to_u64(uncompact(cells(indexes)?, res)?))
 }
 
 /// Flat `[lat, lng, lat, lng, ...]` centers for many cells.
-#[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn cellsToLatLngsU64(indexes: &[u64]) -> Result<Vec<f64>, JsValue> {
     let mut out = Vec::with_capacity(indexes.len() * 2);
@@ -149,18 +126,18 @@ pub fn cellsToLatLngsU64(indexes: &[u64]) -> Result<Vec<f64>, JsValue> {
 }
 
 /// Convert indexes to h3-js style hex strings (for interop / display).
-#[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn u64ToH3Strings(indexes: &[u64]) -> Vec<String> {
     indexes.iter().map(|i| format!("{i:x}")).collect()
 }
 
 /// Parse h3-js style hex strings into a `BigUint64Array`.
-#[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn h3StringsToU64(indexes: Vec<String>) -> Result<Vec<u64>, JsValue> {
     indexes
         .iter()
-        .map(|s| u64::from_str_radix(s, 16).map_err(err))
+        .map(|s| {
+            u64::from_str_radix(s, 16).map_err(|_| Code::CellInvalid.into())
+        })
         .collect()
 }

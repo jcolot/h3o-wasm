@@ -9,6 +9,8 @@ use js_sys::{BigUint64Array, Float64Array, Object, Reflect, Uint32Array};
 use std::{cmp::Reverse, ops::Range};
 use wasm_bindgen::prelude::*;
 
+use crate::convert::resolution as resolution_from;
+
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
 /** One entry per cluster, in the same order in every array. */
@@ -114,7 +116,7 @@ impl PointIndex {
         coords: &[f64],
         resolution: Option<u8>,
     ) -> Result<PointIndex, JsValue> {
-        let resolution = crate::bulk::resolution(resolution.unwrap_or(15))?;
+        let resolution = resolution_from(resolution.unwrap_or(15).into())?;
         let (points, rest) = coords.as_chunks::<2>();
         if !rest.is_empty() {
             return Err(JsValue::from_str(
@@ -208,7 +210,7 @@ impl PointIndex {
 
 impl PointIndex {
     fn check_resolution(&self, res: u8) -> Result<Resolution, JsValue> {
-        let res = crate::bulk::resolution(res)?;
+        let res = resolution_from(res.into())?;
         if res > self.resolution {
             return Err(JsValue::from_str(&format!(
                 "resolution {res} is finer than the index ({})",

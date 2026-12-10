@@ -1,866 +1,798 @@
-use h3o::{
-    geom::{ContainmentMode, TilerBuilder},
-    CellIndex, DirectedEdgeIndex, LatLng, Resolution, Vertex, VertexIndex,
-};
-use wasm_bindgen::prelude::*;
+//! WebAssembly bindings for h3o with the API of h3-js: same function names,
+//! arguments, results and error codes.
 
+// The exported names are the names of the h3-js functions.
+#![allow(non_snake_case)]
+
+use convert::{
+    boundary, cell, cells, check_size, coord, coord_ij, edge, index, lat_lng,
+    pair, resolution, rings, strings, vertex, CoordIJ, CoordPair, CoordPairs,
+    H3IndexInput, H3IndexInputs, H3IndexRings, H3Indexes, MultiPolygonCoords,
+    Name, Numbers, PolygonCoords, SplitLong,
+};
+use error::Code;
 use geo::{Coord, LineString, Polygon};
-use js_sys::Array;
-use serde_wasm_bindgen::from_value;
+use h3o::{
+    geom::{ContainmentMode, SolventBuilder, TilerBuilder},
+    BaseCell, CellIndex, DirectedEdgeIndex, Direction, LatLng, LocalIJ,
+    Resolution, Vertex, VertexIndex,
+};
+use js_sys::{Array, Object, Reflect};
+use polyfill::Mode;
+use wasm_bindgen::{prelude::*, JsCast};
 
 pub mod bulk;
+mod convert;
+mod error;
 pub mod points;
+mod polyfill;
 
-#[allow(non_snake_case)]
+// --------------------------------------------------------------- inspection
+
+/// Convert an H3 index to a pair of 32-bit integers: `[lower, upper]`.
 #[wasm_bindgen]
-pub fn isValidCell(hex_index: &str) -> bool {
-    if let Ok(index) = u64::from_str_radix(hex_index, 16) {
-        if let Ok(_) = CellIndex::try_from(index) {
-            return true;
-        }
+pub fn h3IndexToSplitLong(h3Index: &H3IndexInput) -> SplitLong {
+    let bits = index(h3Index);
+    let (lower, upper) = (bits as u32, (bits >> 32) as u32);
+    Array::of2(&lower.into(), &upper.into()).unchecked_into()
+}
+
+/// Get an H3 index from a pair of 32-bit integers.
+#[wasm_bindgen]
+pub fn splitLongToH3Index(lower: u32, upper: u32) -> String {
+    format!("{upper:x}{lower:08x}")
+}
+
+/// Whether an index is a valid cell.
+#[wasm_bindgen]
+pub fn isValidCell(h3Index: &H3IndexInput) -> bool {
+    cell(h3Index).is_ok()
+}
+
+/// Whether an index is a valid cell, directed edge or vertex.
+#[wasm_bindgen]
+pub fn isValidIndex(h3Index: &H3IndexInput) -> bool {
+    let bits = index(h3Index);
+    CellIndex::try_from(bits).is_ok()
+        || DirectedEdgeIndex::try_from(bits).is_ok()
+        || VertexIndex::try_from(bits).is_ok()
+}
+
+// Like in h3-js, the four functions below read the bits of any index: they
+// also work on edges and vertexes, and don't check that the index is valid.
+
+const fn resolution_bits(bits: u64) -> u8 {
+    (bits >> 52 & 0xf) as u8
+}
+
+const fn base_cell_bits(bits: u64) -> u8 {
+    (bits >> 45 & 0x7f) as u8
+}
+
+const fn digit_bits(bits: u64, res: u8) -> u8 {
+    (bits >> (3 * (15 - res)) & 0b111) as u8
+}
+
+/// Whether an index is a pentagon.
+#[wasm_bindgen]
+pub fn isPentagon(h3Index: &H3IndexInput) -> bool {
+    let bits = index(h3Index);
+    BaseCell::try_from(base_cell_bits(bits)).is_ok_and(BaseCell::is_pentagon)
+        && (1..=resolution_bits(bits)).all(|res| digit_bits(bits, res) == 0)
+}
+
+/// Whether the resolution of an index is Class III (rotated versus the
+/// icosahedron).
+#[wasm_bindgen]
+pub fn isResClassIII(h3Index: &H3IndexInput) -> bool {
+    resolution_bits(index(h3Index)) % 2 == 1
+}
+
+/// Get the base cell (0-121) of an index.
+#[wasm_bindgen]
+pub fn getBaseCellNumber(h3Index: &H3IndexInput) -> u8 {
+    base_cell_bits(index(h3Index))
+}
+
+/// Get an indexing digit (0-7) of an index, at a resolution from 1 to 15.
+#[wasm_bindgen]
+pub fn getIndexDigit(
+    h3Index: &H3IndexInput,
+    digit: f64,
+) -> Result<u8, JsValue> {
+    let res = u8::from(resolution(digit)?);
+    if res == 0 {
+        return Err(Code::ResDomain.into());
     }
-    false
+    Ok(digit_bits(index(h3Index), res))
 }
 
-#[allow(non_snake_case)]
+/// Get the icosahedron faces (0-19) that a cell intersects.
 #[wasm_bindgen]
-pub fn getResolution(h3Index: &str) -> Result<u8, JsValue> {
-    let h3_index = u64::from_str_radix(h3Index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(h3_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let resolution_value: u8 = cell_index.resolution().into();
-    Ok(resolution_value)
+pub fn getIcosahedronFaces(h3Index: &H3IndexInput) -> Result<Numbers, JsValue> {
+    let faces = cell(h3Index)?.icosahedron_faces();
+    let array: Array =
+        faces.iter().map(|f| JsValue::from(u8::from(f))).collect();
+    Ok(array.unchecked_into())
 }
 
-#[allow(non_snake_case)]
+/// Get the resolution (0-15) of a cell, or -1 if it is invalid.
 #[wasm_bindgen]
-pub fn isResClassIII(hex_index: &str) -> Result<bool, JsValue> {
-    let index = u64::from_str_radix(hex_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let resolution: Resolution = cell_index.resolution();
-    Ok(resolution.is_class3())
+pub fn getResolution(h3Index: &H3IndexInput) -> i32 {
+    cell(h3Index).map_or(-1, |cell| u8::from(cell.resolution()).into())
 }
 
-#[allow(non_snake_case)]
+/// Create a cell from its base cell and its indexing digits, one for each
+/// resolution from 1. `res` must be the number of digits, if given.
 #[wasm_bindgen]
-pub fn getBaseCellNumber(h3Index: &str) -> Result<u32, JsValue> {
-    let h3_index = u64::from_str_radix(h3Index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(h3_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let base_cell_u8: u8 = cell_index.base_cell().into();
-    let base_cell_number = base_cell_u8 as u32;
-
-    Ok(base_cell_number)
+pub fn constructCell(
+    baseCellNumber: f64,
+    digits: &Numbers,
+    res: Option<f64>,
+) -> Result<String, JsValue> {
+    let digits = digits.dyn_ref::<Array>().ok_or(Code::DigitDomain)?;
+    let len = digits.length();
+    if len > 15 || res.is_some_and(|res| res != f64::from(len)) {
+        return Err(Code::DigitDomain.with_value(len));
+    }
+    if baseCellNumber.fract() != 0. || !(0. ..=121.).contains(&baseCellNumber) {
+        return Err(Code::BaseCellDomain.into());
+    }
+    let base_cell = BaseCell::try_from(baseCellNumber as u8)
+        .map_err(|_| Code::BaseCellDomain)?;
+    let directions = digits
+        .iter()
+        .map(|digit| {
+            let digit = digit
+                .as_f64()
+                .filter(|d| d.fract() == 0. && (0. ..=6.).contains(d))
+                .ok_or(Code::DigitDomain)?;
+            Direction::try_from(digit as u8).map_err(|_| Code::DigitDomain)
+        })
+        .collect::<Result<Vec<_>, Code>>()?;
+    // All the parts are in range: only a deleted subsequence can be invalid.
+    let cell = CellIndex::from_raw_parts(base_cell, &directions)
+        .map_err(|_| Code::DeletedDigit)?;
+    Ok(cell.to_string())
 }
 
-#[allow(non_snake_case)]
+// ----------------------------------------------------------------- indexing
+
+/// Get the cell that contains a point.
 #[wasm_bindgen]
-pub fn isPentagon(hex_index: &str) -> Result<bool, JsValue> {
-    // Attempt to parse the hexadecimal string to a u64
-    let index = u64::from_str_radix(hex_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let pentagon = cell_index.is_pentagon();
-
-    Ok(pentagon)
+pub fn latLngToCell(lat: f64, lng: f64, res: f64) -> Result<String, JsValue> {
+    let res = resolution(res)?;
+    let point = LatLng::new(lat, lng).map_err(|_| Code::LatLngDomain)?;
+    Ok(point.to_cell(res).to_string())
 }
 
-#[allow(non_snake_case)]
+/// Get the center of a cell, as `[lat, lng]`.
 #[wasm_bindgen]
-pub fn cellArea(h3Index: &str, unit: &str) -> Result<f64, JsValue> {
-    // Attempt to parse the hexadecimal string to a u64
-    let h3_index_u64 = u64::from_str_radix(h3Index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
+pub fn cellToLatLng(h3Index: &H3IndexInput) -> Result<CoordPair, JsValue> {
+    Ok(lat_lng(cell(h3Index)?.into()))
+}
 
-    // Use the parsed index to create a CellIndex and proceed as before
-    let cell_index = CellIndex::try_from(h3_index_u64)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+/// Get the center of a cell, as `[lng, lat]`.
+#[wasm_bindgen]
+pub fn cellToLngLat(h3Index: &H3IndexInput) -> Result<CoordPair, JsValue> {
+    let center = LatLng::from(cell(h3Index)?);
+    Ok(coord(center.lat(), center.lng(), true))
+}
 
-    let area = match unit {
-        "km2" => cell_index.area_km2(),
-        "m2" => cell_index.area_m2(),
-        "rads2" => cell_index.area_rads2(),
-        _ => {
-            return Err(JsValue::from_str(
-                "Invalid unit specified. Use 'km2','m2' or 'rads2'.",
-            ))
-        }
+/// Get the outline of a cell, as `[lat, lng]` points. With `formatAsGeoJson`,
+/// the points are `[lng, lat]` and the loop is closed.
+#[wasm_bindgen]
+pub fn cellToBoundary(
+    h3Index: &H3IndexInput,
+    formatAsGeoJson: Option<bool>,
+) -> Result<CoordPairs, JsValue> {
+    let as_geojson = formatAsGeoJson.unwrap_or(false);
+    Ok(boundary(&cell(h3Index)?.boundary(), as_geojson, as_geojson))
+}
+
+// ---------------------------------------------------------------- hierarchy
+
+/// Checks that a cell has descendants at a resolution, and how many.
+pub(crate) fn check_children(
+    cell: CellIndex,
+    res: Resolution,
+    error: Code,
+) -> Result<u64, Code> {
+    if res < cell.resolution() {
+        return Err(error);
+    }
+    Ok(cell.children_count(res))
+}
+
+pub(crate) fn uncompact(
+    cells: Vec<CellIndex>,
+    res: Resolution,
+) -> Result<impl Iterator<Item = CellIndex>, JsValue> {
+    let mut count = 0;
+    for &cell in &cells {
+        count += check_children(cell, res, Code::ResMismatch)?;
+    }
+    check_size(count)?;
+    Ok(CellIndex::uncompact(cells, res))
+}
+
+/// Get the ancestor of a cell at a coarser resolution.
+#[wasm_bindgen]
+pub fn cellToParent(
+    h3Index: &H3IndexInput,
+    res: f64,
+) -> Result<String, JsValue> {
+    let parent = cell(h3Index)?
+        .parent(resolution(res)?)
+        .ok_or(Code::ResMismatch)?;
+    Ok(parent.to_string())
+}
+
+/// Get the descendants of a cell at a finer resolution. The result is empty
+/// if the cell is invalid.
+#[wasm_bindgen]
+pub fn cellToChildren(
+    h3Index: &H3IndexInput,
+    res: f64,
+) -> Result<H3Indexes, JsValue> {
+    let Ok(cell) = cell(h3Index) else {
+        return Ok(strings(None::<CellIndex>));
     };
-
-    Ok(area)
+    let res = resolution(res)?;
+    check_size(check_children(cell, res, Code::ResDomain)?)?;
+    Ok(strings(cell.children(res)))
 }
 
-#[allow(non_snake_case)]
+/// Get the number of descendants of a cell at a finer resolution.
 #[wasm_bindgen]
-pub fn edgeLength(edge_index: &str, unit: &str) -> Result<f64, JsValue> {
-    // Attempt to parse the hexadecimal string to a u64
-    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    // Use the parsed index to create a CellIndex and proceed as before
-    let directed_edge_index = DirectedEdgeIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let edge_length = match unit {
-        "km" => directed_edge_index.length_km(),
-        "m" => directed_edge_index.length_m(),
-        "rads" => directed_edge_index.length_rads(),
-        _ => {
-            return Err(JsValue::from_str(
-                "Invalid unit specified. Use 'km','m' or 'rads'.",
-            ))
-        }
-    };
-
-    Ok(edge_length)
+pub fn cellToChildrenSize(
+    h3Index: &H3IndexInput,
+    res: f64,
+) -> Result<f64, JsValue> {
+    let cell = cell(h3Index)?;
+    Ok(check_children(cell, resolution(res)?, Code::ResDomain)? as f64)
 }
 
-#[allow(non_snake_case)]
+/// Get the descendant at the center of a cell, at a finer resolution.
 #[wasm_bindgen]
-pub fn cellToLatLng(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let latlng = LatLng::from(cell_index);
-
-    let lat = latlng.lat();
-    let lng = latlng.lng();
-
-    let latlng_array = Array::new();
-    latlng_array.push(&JsValue::from_f64(lat));
-    latlng_array.push(&JsValue::from_f64(lng));
-
-    Ok(latlng_array.into())
+pub fn cellToCenterChild(
+    h3Index: &H3IndexInput,
+    res: f64,
+) -> Result<String, JsValue> {
+    let child = cell(h3Index)?
+        .center_child(resolution(res)?)
+        .ok_or(Code::ResDomain)?;
+    Ok(child.to_string())
 }
 
-#[allow(non_snake_case)]
+/// Get the position of a cell in the ordered list of all the descendants of
+/// its ancestor at `parentRes`.
 #[wasm_bindgen]
-pub fn cellToLngLat(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let latlng = LatLng::from(cell_index);
-
-    let lng = latlng.lng();
-    let lat = latlng.lat();
-
-    let lnglat_array = Array::new();
-    lnglat_array.push(&JsValue::from_f64(lng));
-    lnglat_array.push(&JsValue::from_f64(lat));
-
-    Ok(lnglat_array.into())
+pub fn cellToChildPos(
+    h3Index: &H3IndexInput,
+    parentRes: f64,
+) -> Result<f64, JsValue> {
+    let position = cell(h3Index)?
+        .child_position(resolution(parentRes)?)
+        .ok_or(Code::ResMismatch)?;
+    Ok(position as f64)
 }
 
-#[allow(non_snake_case)]
+/// Get the descendant of a cell at a position in the ordered list of all its
+/// descendants at `childRes`.
 #[wasm_bindgen]
-pub fn cellToBoundary(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let boundary = cell_index.boundary();
-
-    // Collect all coordinates into a Vec<JsValue>
-    let boundary_vec: Vec<JsValue> = boundary
-        .iter()
-        .map(|latlng| {
-            let coord_array = js_sys::Array::of2(
-                &JsValue::from_f64(latlng.lat()),
-                &JsValue::from_f64(latlng.lng()),
-            );
-            coord_array.into()
-        })
-        .collect();
-
-    // Convert the Vec<JsValue> into a js_sys::Array
-    let boundary_array = js_sys::Array::from(&boundary_vec.into());
-
-    Ok(boundary_array.into())
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn cellToChildren(h3_index: &str, res: u8) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let resolution = Resolution::try_from(res).map_err(|e| {
-        JsValue::from_str(&format!("Invalid resolution: {}", e))
-    })?;
-
-    let children = cell_index.children(resolution);
-
-    let children_vec: Vec<_> = children
-        .into_iter()
-        .map(|child| JsValue::from_str(&child.to_string()))
-        .collect();
-
-    let js_array = js_sys::Array::from(&children_vec.into());
-
-    Ok(js_array.into())
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn cellToParent(h3_index: &str, res: u8) -> Result<JsValue, JsValue> {
-    // Try converting the input h3Index string to a CellIndex
-    let h3_index_u64 = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(h3_index_u64)
-        .map_err(|e| JsValue::from_str(&format!("Invalid H3 index: {}", e)))?;
-
-    let resolution = Resolution::try_from(res).map_err(|e| {
-        JsValue::from_str(&format!("Invalid resolution: {}", e))
-    })?;
-
-    let parent = cell_index.parent(resolution).ok_or_else(|| {
-        JsValue::from_str("Failed to find parent at given resolution")
-    })?;
-
-    Ok(JsValue::from_str(&parent.to_string()))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn cellToCenterChild(h3Index: &str, res: u8) -> Result<JsValue, JsValue> {
-    let h3_index_u64 = u64::from_str_radix(h3Index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(h3_index_u64)
-        .map_err(|e| JsValue::from_str(&format!("Invalid H3 index: {}", e)))?;
-
-    let resolution = Resolution::try_from(res).map_err(|e| {
-        JsValue::from_str(&format!("Invalid resolution: {}", e))
-    })?;
-
-    let center_child =
-        cell_index.center_child(resolution).ok_or_else(|| {
-            JsValue::from_str("Failed to find center child at given resolution")
-        })?;
-
-    Ok(JsValue::from_str(&center_child.to_string()))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn latLngToCell(
-    lat: f64,
-    lng: f64,
-    resolution: u8,
-) -> Result<JsValue, JsValue> {
-    let ll =
-        LatLng::new(lat, lng).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let resolution = Resolution::try_from(resolution)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let cellIndex = ll.to_cell(resolution);
-
-    Ok(JsValue::from_str(&cellIndex.to_string()))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn cellToLocalIj(
-    h3_origin_index: &str,
-    h3_index: &str,
-) -> Result<JsValue, JsValue> {
-    let h3_origin_index_u64 = u64::from_str_radix(h3_origin_index, 16)
-        .map_err(|e| {
-            JsValue::from_str(&format!("Invalid origin hex string: {}", e))
-        })?;
-
-    let cell_origin_index =
-        CellIndex::try_from(h3_origin_index_u64).map_err(|e| {
-            JsValue::from_str(&format!("Invalid origin H3 index: {}", e))
-        })?;
-
-    let h3_index_u64 = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(h3_index_u64)
-        .map_err(|e| JsValue::from_str(&format!("Invalid H3 index: {}", e)))?;
-
-    let local_ij = cell_index
-        .to_local_ij(cell_origin_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let coords = local_ij.coord;
-    let i = coords.i;
-    let j = coords.j;
-
-    let obj = js_sys::Object::new();
-    js_sys::Reflect::set(&obj, &JsValue::from_str("i"), &JsValue::from(i))
-        .unwrap();
-    js_sys::Reflect::set(&obj, &JsValue::from_str("j"), &JsValue::from(j))
-        .unwrap();
-
-    Ok(obj.into())
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn polygonToCells(
-    polygon_js: &JsValue,
-    resolution_js: u8,
-) -> Result<JsValue, JsValue> {
-    let resolution = Resolution::try_from(resolution_js)
-        .map_err(|_| JsValue::from_str("Invalid resolution"))?;
-
-    let polygon_coords: Vec<Vec<f64>> = from_value(polygon_js.clone())
-        .map_err(|_| {
-            JsValue::from_str("Failed to parse polygon coordinates")
-        })?;
-
-    let exterior_coords: Vec<Coord<f64>> = polygon_coords
-        .iter()
-        .map(|pair| Coord {
-            x: pair[1],
-            y: pair[0],
-        })
-        .collect();
-
-    let polygon = Polygon::new(LineString(exterior_coords), vec![]);
-
-    let mut tiler = TilerBuilder::new(resolution)
-        .containment_mode(ContainmentMode::ContainsCentroid) // same as h3-js
-        .build();
-
-    tiler
-        .add(polygon)
-        .map_err(|_| JsValue::from_str("Failed to add polygon to tiler"))?;
-
-    let cells_iter = tiler.into_coverage();
-
-    let cells_array = js_sys::Array::new();
-    for cell_index in cells_iter {
-        cells_array.push(&JsValue::from_str(&cell_index.to_string()));
+pub fn childPosToCell(
+    childPos: f64,
+    h3Index: &H3IndexInput,
+    childRes: f64,
+) -> Result<String, JsValue> {
+    let cell = cell(h3Index)?;
+    let res = resolution(childRes)?;
+    let count = check_children(cell, res, Code::ResMismatch)?;
+    if !(0. ..count as f64).contains(&childPos) {
+        return Err(Code::Domain.into());
     }
-
-    Ok(JsValue::from(cells_array))
+    let child = cell.child_at(childPos as u64, res).ok_or(Code::Domain)?;
+    Ok(child.to_string())
 }
 
-// Grid traversal functions
-
-#[allow(non_snake_case)]
+/// Merge complete sets of children in their parents. The cells must be unique
+/// and have the same resolution.
 #[wasm_bindgen]
-pub fn gridDisk(h3_index: &str, k: u32) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let grid_disk = cell_index.grid_disk::<Vec<_>>(k);
-
-    let cells_array = js_sys::Array::new();
-    for cell in grid_disk {
-        cells_array.push(&JsValue::from_str(&cell.to_string()));
-    }
-
-    Ok(JsValue::from(cells_array))
+pub fn compactCells(h3Set: &H3IndexInputs) -> Result<H3Indexes, JsValue> {
+    let mut cells = cells(h3Set)?;
+    CellIndex::compact(&mut cells).map_err(Code::from)?;
+    Ok(strings(cells))
 }
 
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn gridRing(h3_index: &str, k: u32) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    // Exact ring, including around pentagons (grid_ring_fast gives up there).
-    let grid_ring = cell_index.grid_ring::<Vec<_>>(k);
-
-    let cells_array = js_sys::Array::new();
-    for cell in grid_ring {
-        cells_array.push(&JsValue::from_str(&cell.to_string()));
-    }
-
-    Ok(JsValue::from(cells_array))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn gridDistance(origin: &str, destination: &str) -> Result<i32, JsValue> {
-    let origin_index = u64::from_str_radix(origin, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid origin hex string: {}", e))
-    })?;
-
-    let dest_index = u64::from_str_radix(destination, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid destination hex string: {}", e))
-    })?;
-
-    let origin_cell = CellIndex::try_from(origin_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let dest_cell = CellIndex::try_from(dest_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let distance = origin_cell
-        .grid_distance(dest_cell)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    Ok(distance)
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn gridPathCells(
-    origin: &str,
-    destination: &str,
-) -> Result<JsValue, JsValue> {
-    let origin_index = u64::from_str_radix(origin, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid origin hex string: {}", e))
-    })?;
-
-    let dest_index = u64::from_str_radix(destination, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid destination hex string: {}", e))
-    })?;
-
-    let origin_cell = CellIndex::try_from(origin_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let dest_cell = CellIndex::try_from(dest_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let cells_array = js_sys::Array::new();
-
-    let path_iter = origin_cell
-        .grid_path_cells(dest_cell)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let path_cells: Vec<CellIndex> =
-        path_iter
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    for cell in path_cells {
-        cells_array.push(&JsValue::from_str(&cell.to_string()));
-    }
-
-    Ok(JsValue::from(cells_array))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn areNeighborCells(
-    origin: &str,
-    destination: &str,
-) -> Result<bool, JsValue> {
-    let origin_index = u64::from_str_radix(origin, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid origin hex string: {}", e))
-    })?;
-
-    let dest_index = u64::from_str_radix(destination, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid destination hex string: {}", e))
-    })?;
-
-    let origin_cell = CellIndex::try_from(origin_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let dest_cell = CellIndex::try_from(dest_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let is_neighbor = origin_cell
-        .is_neighbor_with(dest_cell)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    Ok(is_neighbor)
-}
-
-// Directed Edge functions
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn cellsToDirectedEdge(
-    origin: &str,
-    destination: &str,
-) -> Result<JsValue, JsValue> {
-    let origin_index = u64::from_str_radix(origin, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid origin hex string: {}", e))
-    })?;
-
-    let dest_index = u64::from_str_radix(destination, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid destination hex string: {}", e))
-    })?;
-
-    let origin_cell = CellIndex::try_from(origin_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let dest_cell = CellIndex::try_from(dest_index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let edge = origin_cell
-        .edge(dest_cell)
-        .ok_or_else(|| JsValue::from_str("Cells are not neighbors"))?;
-
-    Ok(JsValue::from_str(&edge.to_string()))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn isValidDirectedEdge(edge_index: &str) -> bool {
-    if let Ok(index) = u64::from_str_radix(edge_index, 16) {
-        if let Ok(_) = DirectedEdgeIndex::try_from(index) {
-            return true;
-        }
-    }
-    false
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn getDirectedEdgeOrigin(edge_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let edge = DirectedEdgeIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    Ok(JsValue::from_str(&edge.origin().to_string()))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn getDirectedEdgeDestination(
-    edge_index: &str,
-) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let edge = DirectedEdgeIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    Ok(JsValue::from_str(&edge.destination().to_string()))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn directedEdgeToCells(edge_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let edge = DirectedEdgeIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let cells_array = js_sys::Array::new();
-    cells_array.push(&JsValue::from_str(&edge.origin().to_string()));
-    cells_array.push(&JsValue::from_str(&edge.destination().to_string()));
-
-    Ok(JsValue::from(cells_array))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn originToDirectedEdges(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    // h3o >= 0.10 yields edges counter-clockwise; H3/h3-js order them by
-    // edge number, i.e. ascending index.
-    let mut edges: Vec<_> = cell_index.edges().collect();
-    edges.sort_unstable();
-
-    let edges_array = js_sys::Array::new();
-    for edge in edges {
-        edges_array.push(&JsValue::from_str(&edge.to_string()));
-    }
-
-    Ok(JsValue::from(edges_array))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn directedEdgeToBoundary(edge_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let edge = DirectedEdgeIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let boundary = edge.boundary();
-
-    let boundary_vec: Vec<JsValue> = boundary
-        .iter()
-        .map(|latlng| {
-            let coord_array = js_sys::Array::of2(
-                &JsValue::from_f64(latlng.lat()),
-                &JsValue::from_f64(latlng.lng()),
-            );
-            coord_array.into()
-        })
-        .collect();
-
-    let boundary_array = js_sys::Array::from(&boundary_vec.into());
-
-    Ok(boundary_array.into())
-}
-
-// Vertex functions
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn cellToVertex(
-    h3_index: &str,
-    vertex_num: u8,
-) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let vertex_enum = Vertex::try_from(vertex_num).map_err(|e| {
-        JsValue::from_str(&format!("Invalid vertex number: {}", e))
-    })?;
-
-    let vertex = cell_index
-        .vertex(vertex_enum)
-        .ok_or_else(|| JsValue::from_str("Invalid vertex number"))?;
-
-    Ok(JsValue::from_str(&vertex.to_string()))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn cellToVertexes(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let cell_index = CellIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let vertexes_array = js_sys::Array::new();
-    for vertex in cell_index.vertexes() {
-        vertexes_array.push(&JsValue::from_str(&vertex.to_string()));
-    }
-
-    Ok(JsValue::from(vertexes_array))
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn isValidVertex(vertex_index: &str) -> bool {
-    if let Ok(index) = u64::from_str_radix(vertex_index, 16) {
-        if let Ok(_) = VertexIndex::try_from(index) {
-            return true;
-        }
-    }
-    false
-}
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn vertexToLatLng(vertex_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(vertex_index, 16).map_err(|e| {
-        JsValue::from_str(&format!("Invalid hex string: {}", e))
-    })?;
-
-    let vertex = VertexIndex::try_from(index)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let latlng = LatLng::from(vertex);
-
-    let latlng_array = Array::new();
-    latlng_array.push(&JsValue::from_f64(latlng.lat()));
-    latlng_array.push(&JsValue::from_f64(latlng.lng()));
-
-    Ok(latlng_array.into())
-}
-
-// Hierarchy and compaction functions
-
-#[allow(non_snake_case)]
-#[wasm_bindgen]
-pub fn compactCells(h3_indexes: &JsValue) -> Result<JsValue, JsValue> {
-    let indexes_array: Vec<String> = from_value(h3_indexes.clone())
-        .map_err(|_| JsValue::from_str("Failed to parse H3 indexes array"))?;
-
-    let mut cells: Vec<CellIndex> = Vec::new();
-    for idx_str in indexes_array {
-        let index = u64::from_str_radix(&idx_str, 16).map_err(|e| {
-            JsValue::from_str(&format!("Invalid hex string: {}", e))
-        })?;
-        let cell = CellIndex::try_from(index)
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
-        cells.push(cell);
-    }
-
-    CellIndex::compact(&mut cells)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let result_array = js_sys::Array::new();
-    for cell in cells {
-        result_array.push(&JsValue::from_str(&cell.to_string()));
-    }
-
-    Ok(JsValue::from(result_array))
-}
-
-#[allow(non_snake_case)]
+/// Replace cells with their descendants at a resolution.
 #[wasm_bindgen]
 pub fn uncompactCells(
-    h3_indexes: &JsValue,
-    resolution: u8,
-) -> Result<JsValue, JsValue> {
-    let indexes_array: Vec<String> = from_value(h3_indexes.clone())
-        .map_err(|_| JsValue::from_str("Failed to parse H3 indexes array"))?;
+    compactedSet: &H3IndexInputs,
+    res: f64,
+) -> Result<H3Indexes, JsValue> {
+    let res = resolution(res)?;
+    Ok(strings(uncompact(cells(compactedSet)?, res)?))
+}
 
-    let mut cells: Vec<CellIndex> = Vec::new();
-    for idx_str in indexes_array {
-        let index = u64::from_str_radix(&idx_str, 16).map_err(|e| {
-            JsValue::from_str(&format!("Invalid hex string: {}", e))
-        })?;
-        let cell = CellIndex::try_from(index)
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
-        cells.push(cell);
+// ----------------------------------------------------------- grid traversal
+
+/// Checks the radius of a disk, and that the disk isn't too large.
+pub(crate) fn disk_radius(k: f64) -> Result<u32, JsValue> {
+    let k = ring_radius(k)?;
+    check_size(3 * u64::from(k) * (u64::from(k) + 1) + 1)?;
+    Ok(k)
+}
+
+fn ring_radius(k: f64) -> Result<u32, JsValue> {
+    if k.fract() != 0. || !(0. ..=f64::from(i32::MAX)).contains(&k) {
+        return Err(Code::Domain.into());
+    }
+    check_size(6 * k as u64)?;
+    Ok(k as u32)
+}
+
+/// Get the cells within a grid distance of a cell.
+#[wasm_bindgen]
+pub fn gridDisk(
+    h3Index: &H3IndexInput,
+    ringSize: f64,
+) -> Result<H3Indexes, JsValue> {
+    let k = disk_radius(ringSize)?;
+    Ok(strings(cell(h3Index)?.grid_disk::<Vec<_>>(k)))
+}
+
+/// Get the cells within a grid distance of a cell, as one array for each
+/// distance.
+#[wasm_bindgen]
+pub fn gridDiskDistances(
+    h3Index: &H3IndexInput,
+    ringSize: f64,
+) -> Result<H3IndexRings, JsValue> {
+    let k = disk_radius(ringSize)?;
+    let mut disk = vec![Vec::new(); k as usize + 1];
+    for (cell, distance) in cell(h3Index)?.grid_disk_distances::<Vec<_>>(k) {
+        disk[distance as usize].push(cell);
+    }
+    let array: Array = disk.into_iter().map(strings).collect();
+    Ok(array.unchecked_into())
+}
+
+/// Get the cells at an exact grid distance of a cell.
+#[wasm_bindgen]
+pub fn gridRing(
+    h3Index: &H3IndexInput,
+    ringSize: f64,
+) -> Result<H3Indexes, JsValue> {
+    let k = ring_radius(ringSize)?;
+    Ok(strings(cell(h3Index)?.grid_ring::<Vec<_>>(k)))
+}
+
+/// Get the cells at an exact grid distance of a cell. Throws if it finds a
+/// pentagon.
+#[wasm_bindgen]
+pub fn gridRingUnsafe(
+    h3Index: &H3IndexInput,
+    ringSize: f64,
+) -> Result<H3Indexes, JsValue> {
+    let k = ring_radius(ringSize)?;
+    let ring = cell(h3Index)?
+        .grid_ring_fast(k)
+        .collect::<Option<Vec<_>>>()
+        .ok_or(Code::Pentagon)?;
+    Ok(strings(ring))
+}
+
+/// Get the grid distance between two cells. Throws if the cells are too far
+/// apart, or on both sides of a pentagon.
+#[wasm_bindgen]
+pub fn gridDistance(
+    origin: &H3IndexInput,
+    destination: &H3IndexInput,
+) -> Result<i32, JsValue> {
+    let distance = cell(origin)?.grid_distance(cell(destination)?);
+    Ok(distance.map_err(Code::from)?)
+}
+
+/// Get a line of neighbor cells between two cells, both included. Throws if
+/// `gridDistance` does.
+#[wasm_bindgen]
+pub fn gridPathCells(
+    origin: &H3IndexInput,
+    destination: &H3IndexInput,
+) -> Result<H3Indexes, JsValue> {
+    let (origin, destination) = (cell(origin)?, cell(destination)?);
+    let path = |from: CellIndex, to| {
+        from.grid_path_cells(to)?.collect::<Result<Vec<_>, _>>()
+    };
+    // Near a pentagon, the line may exist only from the other end.
+    let cells = path(origin, destination).or_else(|error| {
+        origin.grid_distance(destination)?;
+        let mut cells = path(destination, origin).map_err(|_| error)?;
+        cells.reverse();
+        Ok(cells)
+    });
+    Ok(strings(cells.map_err(
+        |error: h3o::error::LocalIjError| Code::from(error),
+    )?))
+}
+
+/// Get the coordinates of a cell in a local system anchored on `origin`.
+#[wasm_bindgen]
+pub fn cellToLocalIj(
+    origin: &H3IndexInput,
+    destination: &H3IndexInput,
+) -> Result<CoordIJ, JsValue> {
+    let coord = cell(destination)?
+        .to_local_ij(cell(origin)?)
+        .map_err(Code::from)?
+        .coord;
+    let object = Object::new();
+    Reflect::set(&object, &"i".into(), &coord.i.into())?;
+    Reflect::set(&object, &"j".into(), &coord.j.into())?;
+    Ok(object.unchecked_into())
+}
+
+/// Get the cell at some coordinates in a local system anchored on `origin`.
+#[wasm_bindgen]
+pub fn localIjToCell(
+    origin: &H3IndexInput,
+    coords: &CoordIJ,
+) -> Result<String, JsValue> {
+    let coord = coord_ij(coords)?;
+    let cell = CellIndex::try_from(LocalIJ::new(cell(origin)?, coord))
+        .map_err(Code::from)?;
+    Ok(cell.to_string())
+}
+
+// ------------------------------------------------------------------ regions
+
+/// The cells whose center is in a polygon, given as rings of `(lat, lng)` in
+/// degrees.
+pub(crate) fn cells_in_polygon(
+    mut rings: Vec<Vec<(f64, f64)>>,
+    res: Resolution,
+) -> Result<Vec<CellIndex>, JsValue> {
+    // h3o's tiler misplaces the holes of polygons that cross the antimeridian.
+    if rings.len() > 1 && polyfill::is_transmeridian(&rings[0]) {
+        return polyfill::polygon_to_cells(rings, res, Mode::Center);
     }
 
-    let target_resolution = Resolution::try_from(resolution).map_err(|e| {
-        JsValue::from_str(&format!("Invalid resolution: {}", e))
-    })?;
-
-    let uncompacted = CellIndex::uncompact(cells, target_resolution);
-
-    let result_array = js_sys::Array::new();
-    for cell in uncompacted {
-        result_array.push(&JsValue::from_str(&cell.to_string()));
+    for ring in &mut rings {
+        if ring.first() != ring.last() {
+            ring.push(ring[0]);
+        }
     }
+    // A closed ring with less than 4 points has no area.
+    let has_area = |ring: &Vec<_>| ring.len() >= 4;
+    if !rings.first().is_some_and(has_area) {
+        return Ok(Vec::new());
+    }
+    let mut rings = rings.into_iter().filter(has_area).map(|ring| {
+        ring.into_iter()
+            .map(|(y, x)| Coord { x, y })
+            .collect::<LineString>()
+    });
+    let exterior = rings.next().ok_or(Code::Failed)?;
+    let polygon = Polygon::new(exterior, rings.collect());
 
-    Ok(JsValue::from(result_array))
+    let mut tiler = TilerBuilder::new(res)
+        .containment_mode(ContainmentMode::ContainsCentroid)
+        .build();
+    tiler.add(polygon).map_err(|_| Code::Failed)?;
+    Ok(tiler.into_coverage().collect())
 }
 
-// Miscellaneous functions
-
-#[allow(non_snake_case)]
+/// Get the cells whose center is in a polygon.
+///
+/// `coordinates` is a list of rings: the exterior, then the holes. It can also
+/// be only the exterior. The points are `[lat, lng]`, or `[lng, lat]` with
+/// `isGeoJson`.
 #[wasm_bindgen]
-pub fn getHexagonAreaAvg(resolution: u8, unit: &str) -> Result<f64, JsValue> {
-    let res = Resolution::try_from(resolution).map_err(|e| {
-        JsValue::from_str(&format!("Invalid resolution: {}", e))
-    })?;
+pub fn polygonToCells(
+    coordinates: &PolygonCoords,
+    res: f64,
+    isGeoJson: Option<bool>,
+) -> Result<H3Indexes, JsValue> {
+    let res = resolution(res)?;
+    let rings = rings(coordinates, isGeoJson.unwrap_or(false))?;
+    Ok(strings(cells_in_polygon(rings, res)?))
+}
 
-    let area = match unit {
-        "km2" => res.area_km2(),
-        "m2" => res.area_m2(),
-        _ => {
-            return Err(JsValue::from_str(
-                "Invalid unit specified. Use 'km2' or 'm2'.",
-            ))
-        }
+/// Get the cells of a polygon, with a choice of containment mode: a value of
+/// `POLYGON_TO_CELLS_FLAGS`. See `polygonToCells` for the other arguments.
+#[wasm_bindgen]
+pub fn polygonToCellsExperimental(
+    coordinates: &PolygonCoords,
+    res: f64,
+    flags: &Name,
+    isGeoJson: Option<bool>,
+) -> Result<H3Indexes, JsValue> {
+    let res = resolution(res)?;
+    let mode = match flags.as_string().as_deref() {
+        Some("containmentCenter") => Mode::Center,
+        Some("containmentFull") => Mode::Full,
+        Some("containmentOverlapping") => Mode::Overlapping,
+        Some("containmentOverlappingBbox") => Mode::OverlappingBbox,
+        _ => return Err(Code::OptionInvalid.with_value(display(flags))),
     };
-
-    Ok(area)
+    let rings = rings(coordinates, isGeoJson.unwrap_or(false))?;
+    Ok(strings(polyfill::polygon_to_cells(rings, res, mode)?))
 }
 
-#[allow(non_snake_case)]
+/// Get the outlines of a set of cells: a list of polygons, each a list of
+/// rings. The cells must be unique and have the same resolution.
+///
+/// The points are `[lat, lng]`. With `formatAsGeoJson`, they are `[lng, lat]`
+/// and the rings are closed.
 #[wasm_bindgen]
-pub fn getHexagonEdgeLengthAvg(
-    resolution: u8,
-    unit: &str,
-) -> Result<f64, JsValue> {
-    let res = Resolution::try_from(resolution).map_err(|e| {
-        JsValue::from_str(&format!("Invalid resolution: {}", e))
-    })?;
+pub fn cellsToMultiPolygon(
+    h3Indexes: &H3IndexInputs,
+    formatAsGeoJson: Option<bool>,
+) -> Result<MultiPolygonCoords, JsValue> {
+    let as_geojson = formatAsGeoJson.unwrap_or(false);
+    let polygons = SolventBuilder::new()
+        .build()
+        .dissolve(cells(h3Indexes)?)
+        .map_err(Code::from)?;
 
-    let length = match unit {
-        "km" => res.edge_length_km(),
-        "m" => res.edge_length_m(),
-        _ => {
-            return Err(JsValue::from_str(
-                "Invalid unit specified. Use 'km' or 'm'.",
-            ))
-        }
+    let ring = |ring: &LineString| {
+        let len = ring.0.len() - usize::from(!as_geojson);
+        let points = ring.0[..len].iter();
+        points
+            .map(|p| coord(p.y, p.x, as_geojson))
+            .collect::<Array>()
     };
-
-    Ok(length)
+    let polygons: Array = polygons
+        .iter()
+        .map(|polygon| {
+            std::iter::once(polygon.exterior())
+                .chain(polygon.interiors())
+                .map(ring)
+                .collect::<Array>()
+        })
+        .collect();
+    Ok(polygons.unchecked_into())
 }
 
-#[allow(non_snake_case)]
+// ----------------------------------------------------------- directed edges
+
+/// Whether two cells share an edge.
 #[wasm_bindgen]
-pub fn getNumCells(resolution: u8) -> Result<f64, JsValue> {
-    let res = Resolution::try_from(resolution).map_err(|e| {
-        JsValue::from_str(&format!("Invalid resolution: {}", e))
-    })?;
-
-    // cell_count() returns u64, convert to f64 for JavaScript compatibility
-    Ok(res.cell_count() as f64)
+pub fn areNeighborCells(
+    origin: &H3IndexInput,
+    destination: &H3IndexInput,
+) -> Result<bool, JsValue> {
+    let are_neighbors = cell(origin)?.is_neighbor_with(cell(destination)?);
+    Ok(are_neighbors.map_err(|_| Code::ResMismatch)?)
 }
 
-#[allow(non_snake_case)]
+/// Get the edge from a cell to its neighbor.
+#[wasm_bindgen]
+pub fn cellsToDirectedEdge(
+    origin: &H3IndexInput,
+    destination: &H3IndexInput,
+) -> Result<String, JsValue> {
+    let edge = cell(origin)?
+        .edge(cell(destination)?)
+        .ok_or(Code::NotNeighbors)?;
+    Ok(edge.to_string())
+}
+
+/// Get the origin cell of an edge.
+#[wasm_bindgen]
+pub fn getDirectedEdgeOrigin(
+    edgeIndex: &H3IndexInput,
+) -> Result<String, JsValue> {
+    Ok(edge(edgeIndex)?.origin().to_string())
+}
+
+/// Get the destination cell of an edge.
+#[wasm_bindgen]
+pub fn getDirectedEdgeDestination(
+    edgeIndex: &H3IndexInput,
+) -> Result<String, JsValue> {
+    Ok(edge(edgeIndex)?.destination().to_string())
+}
+
+/// Whether an index is a valid directed edge.
+#[wasm_bindgen]
+pub fn isValidDirectedEdge(edgeIndex: &H3IndexInput) -> bool {
+    edge(edgeIndex).is_ok()
+}
+
+/// Get the `[origin, destination]` cells of an edge.
+#[wasm_bindgen]
+pub fn directedEdgeToCells(
+    edgeIndex: &H3IndexInput,
+) -> Result<H3Indexes, JsValue> {
+    let (origin, destination) = edge(edgeIndex)?.cells();
+    Ok(strings([origin, destination]))
+}
+
+/// Get all the edges from a cell.
+#[wasm_bindgen]
+pub fn originToDirectedEdges(
+    h3Index: &H3IndexInput,
+) -> Result<H3Indexes, JsValue> {
+    // h3o >= 0.10 yields edges counter-clockwise; H3/h3-js order them by
+    // edge number, i.e. ascending index.
+    let mut edges: Vec<_> = cell(h3Index)?.edges().collect();
+    edges.sort_unstable();
+    Ok(strings(edges))
+}
+
+/// Get the points of an edge, as `[lat, lng]`, or `[lng, lat]` with
+/// `formatAsGeoJson`.
+#[wasm_bindgen]
+pub fn directedEdgeToBoundary(
+    edgeIndex: &H3IndexInput,
+    formatAsGeoJson: Option<bool>,
+) -> Result<CoordPairs, JsValue> {
+    let as_geojson = formatAsGeoJson.unwrap_or(false);
+    Ok(boundary(&edge(edgeIndex)?.boundary(), as_geojson, false))
+}
+
+/// Get the same edge in the other direction.
+#[wasm_bindgen]
+pub fn reverseDirectedEdge(
+    edgeIndex: &H3IndexInput,
+) -> Result<String, JsValue> {
+    Ok(edge(edgeIndex)?.reverse().to_string())
+}
+
+// ---------------------------------------------------------------- vertexes
+
+/// Get a vertex of a cell, from its number (0-5, or 0-4 for a pentagon).
+#[wasm_bindgen]
+pub fn cellToVertex(
+    h3Index: &H3IndexInput,
+    vertexNum: f64,
+) -> Result<String, JsValue> {
+    let cell = cell(h3Index)?;
+    if vertexNum.fract() != 0. || !(0. ..=5.).contains(&vertexNum) {
+        return Err(Code::Domain.into());
+    }
+    let vertex = Vertex::try_from(vertexNum as u8)
+        .ok()
+        .and_then(|vertex| cell.vertex(vertex))
+        .ok_or(Code::Domain)?;
+    Ok(vertex.to_string())
+}
+
+/// Get all the vertexes of a cell.
+#[wasm_bindgen]
+pub fn cellToVertexes(h3Index: &H3IndexInput) -> Result<H3Indexes, JsValue> {
+    Ok(strings(cell(h3Index)?.vertexes()))
+}
+
+/// Get the position of a vertex, as `[lat, lng]`.
+#[wasm_bindgen]
+pub fn vertexToLatLng(h3Index: &H3IndexInput) -> Result<CoordPair, JsValue> {
+    Ok(lat_lng(vertex(h3Index)?.into()))
+}
+
+/// Whether an index is a valid vertex.
+#[wasm_bindgen]
+pub fn isValidVertex(h3Index: &H3IndexInput) -> bool {
+    vertex(h3Index).is_ok()
+}
+
+// ------------------------------------------------------------- measurements
+
+/// A value for an error message.
+fn display(value: &JsValue) -> String {
+    value.as_string().unwrap_or_else(|| {
+        if value.is_undefined() {
+            "undefined".to_owned()
+        } else {
+            format!("{value:?}")
+        }
+    })
+}
+
+fn unknown_unit(unit: &Name) -> JsValue {
+    Code::UnknownUnit.with_value(display(unit))
+}
+
+/// Get the distance between two `[lat, lng]` points, in `m`, `km` or `rads`.
 #[wasm_bindgen]
 pub fn greatCircleDistance(
-    lat1: f64,
-    lng1: f64,
-    lat2: f64,
-    lng2: f64,
-    unit: &str,
+    latLng1: &CoordPair,
+    latLng2: &CoordPair,
+    unit: &Name,
 ) -> Result<f64, JsValue> {
-    let point1 = LatLng::new(lat1, lng1)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let point2 = LatLng::new(lat2, lng2)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    // Use h3o's own conversions so the Earth radius matches H3's.
-    let distance = match unit {
-        "km" => point1.distance_km(point2),
-        "m" => point1.distance_m(point2),
-        "rads" => point1.distance_rads(point2),
-        _ => {
-            return Err(JsValue::from_str(
-                "Invalid unit specified. Use 'km', 'm', or 'rads'.",
-            ))
-        }
+    let point = |value| {
+        let (lat, lng) = pair(value).ok_or(Code::LatLngDomain)?;
+        LatLng::new(lat, lng).map_err(|_| Code::LatLngDomain)
     };
+    let (a, b) = (point(latLng1)?, point(latLng2)?);
+    match unit.as_string().as_deref() {
+        Some("m") => Ok(a.distance_m(b)),
+        Some("km") => Ok(a.distance_km(b)),
+        Some("rads") => Ok(a.distance_rads(b)),
+        _ => Err(unknown_unit(unit)),
+    }
+}
 
-    Ok(distance)
+/// Get the exact area of a cell, in `m2`, `km2` or `rads2`.
+#[wasm_bindgen]
+pub fn cellArea(h3Index: &H3IndexInput, unit: &Name) -> Result<f64, JsValue> {
+    let cell = cell(h3Index)?;
+    match unit.as_string().as_deref() {
+        Some("m2") => Ok(cell.area_m2()),
+        Some("km2") => Ok(cell.area_km2()),
+        Some("rads2") => Ok(cell.area_rads2()),
+        _ => Err(unknown_unit(unit)),
+    }
+}
+
+/// Get the exact length of an edge, in `m`, `km` or `rads`.
+#[wasm_bindgen]
+pub fn edgeLength(
+    edgeIndex: &H3IndexInput,
+    unit: &Name,
+) -> Result<f64, JsValue> {
+    let edge = edge(edgeIndex)?;
+    match unit.as_string().as_deref() {
+        Some("m") => Ok(edge.length_m()),
+        Some("km") => Ok(edge.length_km()),
+        Some("rads") => Ok(edge.length_rads()),
+        _ => Err(unknown_unit(unit)),
+    }
+}
+
+/// Get the average area of the hexagons at a resolution, in `m2` or `km2`.
+#[wasm_bindgen]
+pub fn getHexagonAreaAvg(res: f64, unit: &Name) -> Result<f64, JsValue> {
+    let res = resolution(res)?;
+    match unit.as_string().as_deref() {
+        Some("m2") => Ok(res.area_m2()),
+        Some("km2") => Ok(res.area_km2()),
+        _ => Err(unknown_unit(unit)),
+    }
+}
+
+/// Get the average edge length of the hexagons at a resolution, in `m` or
+/// `km`.
+#[wasm_bindgen]
+pub fn getHexagonEdgeLengthAvg(res: f64, unit: &Name) -> Result<f64, JsValue> {
+    let res = resolution(res)?;
+    match unit.as_string().as_deref() {
+        Some("m") => Ok(res.edge_length_m()),
+        Some("km") => Ok(res.edge_length_km()),
+        _ => Err(unknown_unit(unit)),
+    }
+}
+
+// ------------------------------------------------------------ miscellaneous
+
+/// Get the number of cells at a resolution.
+#[wasm_bindgen]
+pub fn getNumCells(res: f64) -> Result<f64, JsValue> {
+    Ok(resolution(res)?.cell_count() as f64)
+}
+
+/// Get all the cells at resolution 0.
+#[wasm_bindgen]
+pub fn getRes0Cells() -> H3Indexes {
+    strings(CellIndex::base_cells())
+}
+
+/// Get the 12 pentagons at a resolution.
+#[wasm_bindgen]
+pub fn getPentagons(res: f64) -> Result<H3Indexes, JsValue> {
+    Ok(strings(resolution(res)?.pentagons()))
+}
+
+/// Convert degrees to radians.
+#[wasm_bindgen]
+pub fn degsToRads(deg: f64) -> f64 {
+    deg * std::f64::consts::PI / 180.
+}
+
+/// Convert radians to degrees.
+#[wasm_bindgen]
+pub fn radsToDegs(rad: f64) -> f64 {
+    rad * 180. / std::f64::consts::PI
 }
