@@ -1,6 +1,6 @@
 [package]
 name = "h3o-wasm"
-version = "0.6.2-alpha.8"
+version = "0.11.1"
 authors = ["Sylvain Laperche <sylvain.laperche@gmail.com>", "Julien Colot <julien.colot@gmail.com>"]
 edition = "2024"
 description = "An *experimental* WASM package from Rust implementation of the H3 geospatial indexing system"

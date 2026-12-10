@@ -47,6 +47,9 @@ The `h3o-wasm` package is distributed via npm.
 npm install h3o-wasm
 ```
 
+The first two numbers of the version are those of `h3o`: `0.11.x` is built on `h3o` 0.11. The last number is specific to this
+package.
+
 ## Usage
 
 There are two entry points, with the same functions. All the calls are synchronous: only the way the WASM is loaded differs.
