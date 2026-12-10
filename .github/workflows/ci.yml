@@ -68,6 +68,8 @@ jobs:
         run: npm run test:parity
       - name: Check PointIndex
         run: node bench/points.mjs
+      - name: Check the npm package
+        run: npm run test:package
 
   publish-dry-run:
     name: Publish dry run
