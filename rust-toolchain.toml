@@ -1,0 +1,5 @@
+[toolchain]
+# h3o >= 0.11.1 uses `const fn f64::mul_add`, which needs a recent stable.
+channel = "1.100.1"
+targets = ["wasm32-unknown-unknown"]
+components = ["clippy", "rustfmt"]

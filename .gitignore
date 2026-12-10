@@ -29,3 +29,5 @@ Cargo.lock
 lcov.info
 lcov_correct.info
 *.swp
+# Node-target build used by the CLI benchmark
+/pkg-node

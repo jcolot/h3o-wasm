@@ -2,7 +2,7 @@
 name = "h3o-wasm"
 version = "0.6.2-alpha.8"
 authors = ["Sylvain Laperche <sylvain.laperche@gmail.com>", "Julien Colot <julien.colot@gmail.com>"]
-edition = "2021"
+edition = "2024"
 description = "An *experimental* WASM package from Rust implementation of the H3 geospatial indexing system"
 documentation = "https://docs.rs/h3o/"
 readme = "README.md"
@@ -27,11 +27,13 @@ pre-release-replacements = [
 serde-wasm-bindgen = "0.2"
 wasm-bindgen = "0.2"
 js-sys = "0.3.55"
-geo = "0.28"
+# Only the geometry types are used; default features (rayon, spade, earcut)
+# add ~200 KiB of wasm.
+geo = { version = "0.33", default-features = false }
 
 
 [dependencies.h3o]
-version = "0.7.1-alpha.2"
+version = "0.11.1"
 features = ["geo"]
 
 [lib]
@@ -41,3 +43,22 @@ doctest = false
 [package.metadata.wasm-pack]
 target = "bundler"
 module = "h3o_wasm_wrapper.js"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[package.metadata.wasm-pack.profile.release]
+# wasm-pack's bundled/global wasm-opt is often too old for what Rust >= 1.82
+# emits; we run a pinned binaryen from npm instead (see package.json).
+wasm-opt = false
+
+# Until these land upstream (HydroniumLabs/h3o), use a fork of 0.11.1 with:
+#  - wasm32: plain a*b+c instead of software fma, trunc-based round
+#    (latLngToCell ~2.6x faster)
+#  - compact: no "child overflow" panic for res >= 12 on 32-bit targets
+# Branch `h3o-wasm` = v0.11.1 + branches wasm32-mul-add-round and
+# compact-32bit-overflow.
+[patch.crates-io]
+h3o = { git = "https://github.com/jcolot/h3o", rev = "8f09feecc4d2cb4fd714c15810c61e773fb86bb5" }
