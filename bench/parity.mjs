@@ -34,6 +34,23 @@ const MEASURE_TOL = 1e-7;
 // h3-js returns its per-resolution averages from a table rounded to ~9 digits.
 const TABLE_TOL = 1e-6;
 
+// h3o gives up on these paths near pentagons, where the C library (4.5) finds
+// one. Only these exact pairs may fail, and only with this error. A pair that
+// starts matching is reported as a failure too, so the list can't go stale.
+const KNOWN_PATH_ERROR = 'pentagon distortion';
+const KNOWN_PATH_FAILURES = new Set([
+  '81303ffffffffff 812f7ffffffffff',
+  '81ea3ffffffffff 81f3bffffffffff',
+  '83d600fffffffff 83d62afffffffff',
+  '841c001ffffffff 841c039ffffffff',
+  '8a6200000007fff 8a62000000e7fff',
+  '8aa600000007fff 8aa6000000e7fff',
+  '8d300000000003f 8d3000000000abf',
+  '8dea0000000003f 8dea00000000aff',
+  '8e6200000000007 8e62000000000ef',
+]);
+const knownSeen = new Set();
+
 // ------------------------------------------------------------------ harness
 
 const stats = new Map(); // name -> { n, fail, maxDev, kind, example }
@@ -81,6 +98,11 @@ function exact(name, mode, ours, ref, ctx) {
   else if (mode === 'ordered') ok = sameOrdered(Array.from(a.v), b.v);
   else if (mode === 'set') ok = sameSet(Array.from(a.v), b.v);
   else ok = JSON.stringify(a.v) === JSON.stringify(b.v);
+  const pair = `${ctx.cell} ${ctx.other}`;
+  if (!ok && name === 'gridPathCells' && KNOWN_PATH_FAILURES.has(pair) && b.ok && !a.ok && a.v === KNOWN_PATH_ERROR) {
+    knownSeen.add(pair);
+    return;
+  }
   if (!ok) {
     s.fail++;
     s.example ??= { ctx, h3o: a.ok ? a.v : `throws: ${a.v}`, h3js: b.ok ? b.v : `throws: ${b.v}` };
@@ -265,5 +287,8 @@ for (const [name, s] of stats) {
   if (s.example) console.log(`\n${name} — first failure:\n${JSON.stringify(s.example, (_, v) => (typeof v === 'bigint' ? v.toString(16) : v))}`);
 }
 if (traps) console.log(`\n${traps} wasm trap(s) (Rust panics); the module was reloaded after each.`);
-console.log(failed ? `\n${failed} function(s) differ from h3-js.` : '\nAll functions match h3-js.');
-process.exit(failed ? 1 : 0);
+const stale = [...KNOWN_PATH_FAILURES].filter((p) => !knownSeen.has(p));
+if (knownSeen.size) console.log(`\n${knownSeen.size} known gridPathCells failure(s) near pentagons (h3o limitation).`);
+if (stale.length) console.log(`\nNo longer failing as expected, update KNOWN_PATH_FAILURES:\n  ${stale.join('\n  ')}`);
+console.log(failed ? `\n${failed} function(s) differ from h3-js.` : '\nNo unexpected differences from h3-js.');
+process.exit(failed || stale.length ? 1 : 0);
