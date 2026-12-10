@@ -12,7 +12,8 @@
     "build:node": "wasm-pack build --release --target nodejs --out-dir pkg-node && npm run opt -- pkg-node/h3o_wasm_bg.wasm",
     "opt": "node scripts/wasm-opt.js",
     "bench:node": "npm run build:node && node bench/bulk.mjs",
-    "test:parity": "npm run build:node && node bench/parity.mjs"
+    "test:parity": "npm run build:node && node bench/parity.mjs",
+    "test:points": "npm run build:node && node bench/points.mjs"
   },
   "devDependencies": {
     "binaryen": "^123.0.0",
