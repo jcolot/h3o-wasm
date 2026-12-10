@@ -123,23 +123,32 @@ run();
 
 ### Clustering points
 
-`PointIndex` groups points by H3 cell at any resolution. The points are indexed and sorted once, so changing resolution is fast.
+`PointIndex` clusters points for a map, or groups them by H3 cell. The points are indexed and sorted once, then only those
+near the map window are read.
 
 ```javascript
 const index = new h3o.PointIndex(Float64Array.of(48.85, 2.35, 48.86, 2.34, 40.71, -74.0)); // lat, lng, ...
 
-const { cells, counts, centers } = index.cluster(5);
-// cells:   BigUint64Array, one H3 cell per cluster
+// What a map shows: clusters merged within 40 pixels
+const { cells, counts, centers, memberCells, memberOffsets } = index.clusterView([south, west, north, east], zoom, 40);
+// cells:   BigUint64Array, the main H3 cell of each cluster
 // counts:  Uint32Array, points per cluster
 // centers: Float64Array, mean position of the points [lat, lng, ...]
 
-index.members(cells[0]); // Uint32Array: positions of the cluster's points in the input
+// Points of cluster i, as positions in the input
+const points = [...memberCells.slice(memberOffsets[i], memberOffsets[i + 1])].flatMap((cell) => [...index.members(cell)]);
+
+// One cluster per H3 cell, for heatmaps and hexagon layers
+index.cluster(5); // { cells, counts, centers }
 
 index.free(); // release the WASM memory
 ```
 
-A point belongs to the parent of its finest cell (resolution 15 by default, or the constructor's second argument). H3 cells
-don't nest exactly, so near a cell edge this can differ from `latLngToCell` at the coarser resolution.
+- `zoom` assumes 256-pixel tiles, like Leaflet and Google Maps. Add 1 for MapLibre and Mapbox, which use 512.
+- Each zoom is clustered separately: unlike with [supercluster](https://github.com/mapbox/supercluster), a cluster's points
+  don't always stay together when zooming out. `npm run bench:clusters` compares the two.
+- A point belongs to the parent of its finest cell (resolution 15 by default, or the constructor's second argument). H3 cells
+  don't nest exactly, so near a cell edge this can differ from `latLngToCell` at the coarser resolution.
 
 ### Testing performance (browser)
 An example file is available in the root of the repository, to run it you can use a simple http server
