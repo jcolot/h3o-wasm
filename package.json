@@ -6,16 +6,22 @@
   "scripts": {
     "dev": "vite",
     "build-vite": "tsc && vite build",
-    "build": "wasm-pack build --target bundler && node build.js",
-    "preview": "vite preview"
+    "build": "wasm-pack build --release --target bundler && npm run opt -- pkg/h3o_wasm_bg.wasm && node build.js",
+    "preview": "vite preview",
+    "benchmark": "npm run build && npm run dev",
+    "build:node": "wasm-pack build --release --target nodejs --out-dir pkg-node && npm run opt -- pkg-node/h3o_wasm_bg.wasm",
+    "opt": "node scripts/wasm-opt.js",
+    "bench:node": "npm run build:node && node bench/bulk.mjs",
+    "test:parity": "npm run build:node && node bench/parity.mjs"
   },
   "devDependencies": {
+    "binaryen": "^123.0.0",
     "typescript": "~5.6.2",
     "vite": "^6.0.5",
     "vite-plugin-top-level-await": "^1.4.4",
     "vite-plugin-wasm": "^3.4.1"
   },
   "dependencies": {
-    "h3-js": "^4.1.0"
+    "h3-js": "^4.5.0"
   }
 }
