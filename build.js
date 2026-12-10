@@ -35,6 +35,9 @@ packageJson.types = './h3o_wasm_wrapper.d.ts';
 packageJson.files = [
   ...new Set([...packageJson.files, 'h3o_wasm.d.ts', 'h3o_wasm_wrapper.js', 'h3o_wasm_wrapper.d.ts']),
 ];
+// Without the wrapper here, bundlers skip it if none of its constants are used,
+// and drop the module that loads the WASM with it.
+packageJson.sideEffects = [...new Set([...packageJson.sideEffects, './h3o_wasm_wrapper.js'])];
 write('package.json', JSON.stringify(packageJson, null, 2));
 
 console.log('Build customization completed.');
