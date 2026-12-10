@@ -354,7 +354,7 @@ async function runAllBenchmarks() {
     await delay(10);
 
     results.push(await runBenchmark('greatCircleDistance',
-      () => h3o.greatCircleDistance(lat, lng, lat2, lng2, 'km'),
+      () => h3o.greatCircleDistance([lat, lng], [lat2, lng2], h3o.UNITS.km),
       () => h3.greatCircleDistance([lat, lng], [lat2, lng2], h3.UNITS.km)
     ));
     await delay(10);

@@ -186,7 +186,7 @@ const small = new PointIndex(Float64Array.of(48.85, 2.35), 8);
 const throws = (fn, message) => assert.throws(fn, (e) => message.test(String(e)));
 throws(() => new PointIndex(Float64Array.of(1, 2, 3)), /even length/);
 throws(() => new PointIndex(Float64Array.of(1, 2, NaN, 3)), /point 1/);
-throws(() => new PointIndex(Float64Array.of(1, 2), 16), /resolution/);
+throws(() => new PointIndex(Float64Array.of(1, 2), 16), /Resolution/);
 throws(() => small.cluster(9), /finer than the index/);
 throws(() => small.clusterView([0, 0, 1], 5), /bounds/);
 throws(() => small.clusterView([0, 0, NaN, 1], 5), /bounds/);
