@@ -11,13 +11,7 @@ WebAssembly for use in JavaScript projects.
 
 ## Design
 
-**Experimental**: this package compiles some functions from `h3o` to WASM (see check-list). Performance might be slower than the
-reference [`h3-js`](https://github.com/uber/h3-js) implementation in browsers, as the reference implementation compiles the C code to asm.js, which is already
-optimized for the browser. Performance has not been tested in Node.js yet, but it should be faster than the reference. I will add some testing soon.
-I'm adding the functions one by one, as time permits, but it should be complete soon. See available methods below.
-
-
-H3 should also be easy to compile to Wasm, using the emscripten toolchain, changing the flags to use the wasm target instead of asm.js. 
+**Experimental**: this package compiles `h3o` to WASM, with the API of [`h3-js`](https://github.com/uber/h3-js) 4.5.
 
 `h3o` is a Rust reimplementation of the H3 geospatial indexing system, designed with the following goals:
 
@@ -28,69 +22,22 @@ H3 should also be easy to compile to Wasm, using the emscripten toolchain, chang
 
 `h3o-wasm` exposes `h3o` functions to Javascript
 
-# Available methods and properties
+## Compatibility with h3-js
 
-The goal is to provide equivalent functions to all H3 functions
+Every function and constant of [`h3-js` 4.5](https://github.com/uber/h3-js#api-reference) is available, with the same
+arguments, results and error codes. `npm run test:parity` compares them all. The known differences are:
 
-h3o
+- Invalid indexes are always refused. `h3-js` doesn't check them in some functions, and returns a meaningless result.
+- `compactCells` always throws if cells are duplicated or have different resolutions. `h3-js` may not notice.
+- `greatCircleDistance` throws if a coordinate is `NaN` or infinite, instead of returning `NaN`.
+- `polygonToCells` returns an empty array if the polygon has less than 3 points. `h3-js` may throw.
+- Where no grid path or distance can be computed, the error code can be 9 (pentagon) instead of 1 (failed).
+- The order of the results can differ where H3 doesn't define it.
+- Areas and edge lengths differ by up to 1e-7 (relative), because `h3o` uses another algorithm.
 
-- [ ] .UNITS
-- [ ] .h3IndexToSplitLong(h3Index) ⇒ SplitLong
-- [ ] .splitLongToH3Index(lower, upper) ⇒ H3Index
-- [x] .isValidCell(h3Index) ⇒ boolean
-- [x] .isPentagon(h3Index) ⇒ boolean
-- [x] .isResClassIII(h3Index) ⇒ boolean
-- [x] .getBaseCellNumber(h3Index) ⇒ number
-- [ ] .getIcosahedronFaces(h3Index) ⇒ Array.<number>
-- [x] .getResolution(h3Index) ⇒ number
-- [x] .latLngToCell(lat, lng, res) ⇒ H3Index
-- [x] .cellToLatLng(h3Index) ⇒ CoordPair
-- [x] .cellToBoundary(h3Index, [formatAsGeoJson]) ⇒ Array.<CoordPair>
-- [x] .cellToParent(h3Index, res) ⇒ H3Index
-- [x] .cellToChildren(h3Index, res) ⇒ Array.<H3Index>
-- [ ] .cellToChildrenSize(h3Index, res) ⇒ number
-- [x] .cellToCenterChild(h3Index, res) ⇒ H3Index
-- [ ] .cellToChildPos(h3Index, parentRes) ⇒ number
-- [ ] .childPosToCell(childPos, h3Index, childRes) ⇒ H3Index
-- [ ] .gridDisk(h3Index, ringSize) ⇒ Array.<H3Index>
-- [ ] .gridDiskDistances(h3Index, ringSize) ⇒ Array.<Array.<H3Index>>
-- [ ] .gridRingUnsafe(h3Index, ringSize) ⇒ Array.<H3Index>
-- [x] .polygonToCells(coordinates, res, [isGeoJson]) ⇒ Array.<H3Index>
-- [ ] .cellsToMultiPolygon(h3Indexes, [formatAsGeoJson]) ⇒ Array.<Array.<Array.<CoordPair>>>
-- [ ] .compactCells(h3Set) ⇒ Array.<H3Index>
-- [ ] .uncompactCells(compactedSet, res) ⇒ Array.<H3Index>
-- [ ] .areNeighborCells(origin, destination) ⇒ boolean
-- [ ] .cellsToDirectedEdge(origin, destination) ⇒ H3Index
-- [ ] .getDirectedEdgeOrigin(edgeIndex) ⇒ H3Index
-- [ ] .getDirectedEdgeDestination(edgeIndex) ⇒ H3Index
-- [ ] .isValidDirectedEdge(edgeIndex) ⇒ boolean
-- [ ] .directedEdgeToCells(edgeIndex) ⇒ Array.<H3Index>
-- [ ] .originToDirectedEdges(h3Index) ⇒ Array.<H3Index>
-- [ ] .directedEdgeToBoundary(edgeIndex, [formatAsGeoJson]) ⇒ Array.<CoordPair>
-- [ ] .gridDistance(origin, destination) ⇒ number
-- [ ] .gridPathCells(origin, destination) ⇒ Array.<H3Index>
-- [ ] .cellToLocalIj(origin, destination) ⇒ CoordIJ
-- [ ] .localIjToCell(origin, coords) ⇒ H3Index
-- [ ] .greatCircleDistance(latLng1, latLng2, unit) ⇒ number
-- [x] .cellArea(h3Index, unit) ⇒ number
-- [x] .edgeLength(edge, unit) ⇒ number
-- [ ] .getHexagonAreaAvg(res, unit) ⇒ number
-- [ ] .getHexagonEdgeLengthAvg(res, unit) ⇒ number
-- [ ] .cellToVertex(h3Index, vertexNum) ⇒ H3Index
-- [ ] .cellToVertexes(h3Index) ⇒ Array.<H3Index>
-- [ ] .vertexToLatLng(h3Index) ⇒ CoordPair
-- [ ] .isValidVertex(h3Index) ⇒ boolean
-- [ ] .getNumCells(res) ⇒ number
-- [ ] .getRes0Cells() ⇒ Array.<H3Index>
-- [ ] .getPentagons(res) ⇒ Array.<H3Index>
-- [ ] .degsToRads(deg) ⇒ number
-- [ ] .radsToDegs(rad) ⇒ number
-- [ ] .H3Index : string
-- [ ] .H3IndexInput : string | Array.<number>
-- [ ] .CoordIJ
-- [ ] .H3Error
-- [ ] .CoordPair : Array.<number>
-- [ ] .SplitLong : Array.<number>
+There are also functions that `h3-js` doesn't have: `cellToLngLat`, `PointIndex` (see below), and functions for large sets
+of cells, which use typed arrays instead of strings: `latLngToCellsU64`, `cellsToLatLngsU64`, `polygonToCellsU64`,
+`cellToChildrenU64`, `gridDiskU64`, `compactCellsU64`, `uncompactCellsU64`, `u64ToH3Strings` and `h3StringsToU64`.
 
 ## Installation
 
@@ -100,26 +47,47 @@ The `h3o-wasm` package is distributed via npm.
 npm install h3o-wasm
 ```
 
-## Building
-
-* Install the rust toolchain in order to have cargo installed by following
-  [this](https://www.rust-lang.org/tools/install) guide.
-* run `cargo install wasm-bindgen-cli`
-* run `wasm-pack build --target web`
-
 ## Usage
 
+There are two entry points, with the same functions. All the calls are synchronous: only the way the WASM is loaded differs.
+
+### `h3o-wasm`
+
 ```javascript
-import init, * as h3o from "h3o-wasm";
+import { latLngToCell } from "h3o-wasm";
 
-async function run() {
-  await init(); // Initialize the WASM module
-  const h3Index = h3o.latLngToCell(37.3615593, -122.0553238, 7);
-  console.log("H3 Index: ", h3Index);
-}
-
-run();
+const h3Index = latLngToCell(37.3615593, -122.0553238, 7);
 ```
+
+This is the smallest one, and it doesn't block the page while loading. It imports a `.wasm` file, so it needs a bundler that
+supports this. For example, with Vite, install `vite-plugin-wasm` and add it to `vite.config.js`:
+
+```javascript
+import { defineConfig } from "vite";
+import wasm from "vite-plugin-wasm";
+
+export default defineConfig({
+  plugins: [wasm()],
+  build: { target: "esnext" }, // for top-level await
+});
+```
+
+### `h3o-wasm/sync`
+
+```javascript
+import { latLngToCell } from "h3o-wasm/sync"; // instead of "h3-js"
+```
+
+This is a drop-in replacement for `h3-js`. The WASM is embedded in the JavaScript, so it works without a bundler plugin, and
+in Node.js. In exchange:
+
+- it is about 40% larger once compressed (330 KiB instead of 240 KiB with gzip);
+- the WASM is compiled during the import, which blocks the thread. Old versions of Chrome refuse to do this on the main
+  thread for a module of this size.
+
+It is an ES module: `require("h3o-wasm/sync")` needs Node.js 22.12 or later.
+
+With either entry point, a page with a Content Security Policy must allow `'wasm-unsafe-eval'` in `script-src`.
 
 ### Clustering points
 
@@ -150,13 +118,17 @@ index.free(); // release the WASM memory
 - A point belongs to the parent of its finest cell (resolution 15 by default, or the constructor's second argument). H3 cells
   don't nest exactly, so near a cell edge this can differ from `latLngToCell` at the coarser resolution.
 
-### Testing performance (browser)
-An example file is available in the root of the repository, to run it you can use a simple http server
-like `http-server`:
+## Building
+
+Install [Rust](https://www.rust-lang.org/tools/install), [wasm-pack](https://rustwasm.github.io/wasm-pack/installer/) and
+Node.js, then:
 
 ```bash
-npm -g install http-server
-http-server .
+npm install
+npm run build        # the npm package, in pkg/
+npm run test:parity  # compare every function with h3-js
+npm run test:package # check both entry points of the npm package
+npm run benchmark    # compare the performance with h3-js in a browser
 ```
 
 ## Why this name?
@@ -169,3 +141,5 @@ $H_2O$, not oxidation of $H_3$), but ¯\\_(ツ)_/¯
 ## License
 
 [BSD 3-Clause](./LICENSE)
+
+`src/polyfill.rs` is ported from [H3](https://github.com/uber/h3), under the [Apache License 2.0](./LICENSE-H3).
