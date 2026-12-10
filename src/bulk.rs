@@ -88,9 +88,9 @@ pub fn polygonToCellsU64(
         let mut offset = 0usize;
         for size in sizes {
             let end = offset + 2 * size as usize;
-            let slice = holes
-                .get(offset..end)
-                .ok_or_else(|| JsValue::from_str("holeSizes exceed holes length"))?;
+            let slice = holes.get(offset..end).ok_or_else(|| {
+                JsValue::from_str("holeSizes exceed holes length")
+            })?;
             interiors.push(ring(slice)?);
             offset = end;
         }
@@ -125,8 +125,14 @@ pub fn compactCellsU64(indexes: &[u64]) -> Result<Vec<u64>, JsValue> {
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn uncompactCellsU64(indexes: &[u64], res: u8) -> Result<Vec<u64>, JsValue> {
-    Ok(to_u64(CellIndex::uncompact(cells(indexes)?, resolution(res)?)))
+pub fn uncompactCellsU64(
+    indexes: &[u64],
+    res: u8,
+) -> Result<Vec<u64>, JsValue> {
+    Ok(to_u64(CellIndex::uncompact(
+        cells(indexes)?,
+        resolution(res)?,
+    )))
 }
 
 /// Flat `[lat, lng, lat, lng, ...]` centers for many cells.
