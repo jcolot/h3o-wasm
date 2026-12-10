@@ -9,6 +9,7 @@ use js_sys::Array;
 use serde_wasm_bindgen::from_value;
 
 pub mod bulk;
+pub mod points;
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]

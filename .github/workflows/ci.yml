@@ -66,6 +66,8 @@ jobs:
       - run: npm ci
       - name: Build and compare every function with h3-js
         run: npm run test:parity
+      - name: Check PointIndex
+        run: node bench/points.mjs
 
   publish-dry-run:
     name: Publish dry run

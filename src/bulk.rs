@@ -19,11 +19,11 @@ fn err(e: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
 
-fn cell(index: u64) -> Result<CellIndex, JsValue> {
+pub(crate) fn cell(index: u64) -> Result<CellIndex, JsValue> {
     CellIndex::try_from(index).map_err(err)
 }
 
-fn resolution(res: u8) -> Result<Resolution, JsValue> {
+pub(crate) fn resolution(res: u8) -> Result<Resolution, JsValue> {
     Resolution::try_from(res).map_err(err)
 }
 
