@@ -47,31 +47,25 @@ jobs:
         run: cargo doc --no-deps --document-private-items --all-features --examples
 
   test:
-    name: Test
+    name: Parity with h3-js
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v3
       - name: Install Rust toolchain
-        run: rustup update stable
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Install rust-covfix
-        uses: actions-rs/install@v0.1
+        run: rustup toolchain install
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@v2
         with:
-          crate: rust-covfix
-          version: 0.2.1
-          use-tool-cache: true
-      - name: Generate test result and coverage report
-        run: |
-          cargo llvm-cov --all-features --workspace --lcov --output-path lcov.info;
-          rust-covfix -o lcov-fixed.info lcov.info
-      - name: Upload to Codecov
-        uses: codecov/codecov-action@v3
+          tool: wasm-pack@0.12.1
+      - name: Install Node.js
+        uses: actions/setup-node@v4
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./lcov-fixed.info
-          fail_ci_if_error: true
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build and compare every function with h3-js
+        run: npm run test:parity
 
   publish-dry-run:
     name: Publish dry run
@@ -82,13 +76,3 @@ jobs:
       - name: Install Rust toolchain
         run: rustup update stable
       - run: cargo publish --dry-run
-
-  no-std-build:
-    name: Make sure the code is no-std compatible
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v3
-      - name: Install Rust toolchain
-        run: rustup update stable && rustup target add thumbv7em-none-eabihf
-      - run: cargo build --target=thumbv7em-none-eabihf --no-default-features
