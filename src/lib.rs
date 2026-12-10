@@ -1,11 +1,11 @@
-use wasm_bindgen::prelude::*;
-use h3o::{CellIndex, LatLng, DirectedEdgeIndex, VertexIndex, Vertex};
 use h3o::{
- geom::{ContainmentMode, TilerBuilder},
- Resolution};
+    geom::{ContainmentMode, TilerBuilder},
+    CellIndex, DirectedEdgeIndex, LatLng, Resolution, Vertex, VertexIndex,
+};
+use wasm_bindgen::prelude::*;
 
-use js_sys::Array;
 use geo::{Coord, LineString, Polygon};
+use js_sys::Array;
 use serde_wasm_bindgen::from_value;
 
 pub mod bulk;
@@ -24,8 +24,9 @@ pub fn isValidCell(hex_index: &str) -> bool {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn getResolution(h3Index: &str) -> Result<u8, JsValue> {
-    let h3_index = u64::from_str_radix(h3Index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let h3_index = u64::from_str_radix(h3Index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(h3_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -37,8 +38,9 @@ pub fn getResolution(h3Index: &str) -> Result<u8, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn isResClassIII(hex_index: &str) -> Result<bool, JsValue> {
-    let index = u64::from_str_radix(hex_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(hex_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -50,8 +52,9 @@ pub fn isResClassIII(hex_index: &str) -> Result<bool, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn getBaseCellNumber(h3Index: &str) -> Result<u32, JsValue> {
-    let h3_index = u64::from_str_radix(h3Index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let h3_index = u64::from_str_radix(h3Index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(h3_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -66,8 +69,9 @@ pub fn getBaseCellNumber(h3Index: &str) -> Result<u32, JsValue> {
 #[wasm_bindgen]
 pub fn isPentagon(hex_index: &str) -> Result<bool, JsValue> {
     // Attempt to parse the hexadecimal string to a u64
-    let index = u64::from_str_radix(hex_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(hex_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -81,8 +85,9 @@ pub fn isPentagon(hex_index: &str) -> Result<bool, JsValue> {
 #[wasm_bindgen]
 pub fn cellArea(h3Index: &str, unit: &str) -> Result<f64, JsValue> {
     // Attempt to parse the hexadecimal string to a u64
-    let h3_index_u64 = u64::from_str_radix(h3Index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let h3_index_u64 = u64::from_str_radix(h3Index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     // Use the parsed index to create a CellIndex and proceed as before
     let cell_index = CellIndex::try_from(h3_index_u64)
@@ -91,8 +96,12 @@ pub fn cellArea(h3Index: &str, unit: &str) -> Result<f64, JsValue> {
     let area = match unit {
         "km2" => cell_index.area_km2(),
         "m2" => cell_index.area_m2(),
-        "rads2"  => cell_index.area_rads2(),
-        _ => return Err(JsValue::from_str("Invalid unit specified. Use 'km2','m2' or 'rads2'.")),
+        "rads2" => cell_index.area_rads2(),
+        _ => {
+            return Err(JsValue::from_str(
+                "Invalid unit specified. Use 'km2','m2' or 'rads2'.",
+            ))
+        }
     };
 
     Ok(area)
@@ -102,19 +111,23 @@ pub fn cellArea(h3Index: &str, unit: &str) -> Result<f64, JsValue> {
 #[wasm_bindgen]
 pub fn edgeLength(edge_index: &str, unit: &str) -> Result<f64, JsValue> {
     // Attempt to parse the hexadecimal string to a u64
-    let index = u64::from_str_radix(edge_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     // Use the parsed index to create a CellIndex and proceed as before
     let directed_edge_index = DirectedEdgeIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-
     let edge_length = match unit {
         "km" => directed_edge_index.length_km(),
         "m" => directed_edge_index.length_m(),
-        "rads"  => directed_edge_index.length_rads(),
-        _ => return Err(JsValue::from_str("Invalid unit specified. Use 'km','m' or 'rads'.")),
+        "rads" => directed_edge_index.length_rads(),
+        _ => {
+            return Err(JsValue::from_str(
+                "Invalid unit specified. Use 'km','m' or 'rads'.",
+            ))
+        }
     };
 
     Ok(edge_length)
@@ -123,8 +136,9 @@ pub fn edgeLength(edge_index: &str, unit: &str) -> Result<f64, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn cellToLatLng(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -144,8 +158,9 @@ pub fn cellToLatLng(h3_index: &str) -> Result<JsValue, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn cellToLngLat(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -165,8 +180,9 @@ pub fn cellToLngLat(h3_index: &str) -> Result<JsValue, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn cellToBoundary(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -194,14 +210,16 @@ pub fn cellToBoundary(h3_index: &str) -> Result<JsValue, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn cellToChildren(h3_index: &str, res: u8) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-    let resolution = Resolution::try_from(res)
-        .map_err(|e| JsValue::from_str(&format!("Invalid resolution: {}", e)))?;
+    let resolution = Resolution::try_from(res).map_err(|e| {
+        JsValue::from_str(&format!("Invalid resolution: {}", e))
+    })?;
 
     let children = cell_index.children(resolution);
 
@@ -215,23 +233,24 @@ pub fn cellToChildren(h3_index: &str, res: u8) -> Result<JsValue, JsValue> {
     Ok(js_array.into())
 }
 
-
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn cellToParent(h3_index: &str, res: u8) -> Result<JsValue, JsValue> {
     // Try converting the input h3Index string to a CellIndex
-    let h3_index_u64 = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let h3_index_u64 = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(h3_index_u64)
         .map_err(|e| JsValue::from_str(&format!("Invalid H3 index: {}", e)))?;
 
-    let resolution = Resolution::try_from(res)
-        .map_err(|e| JsValue::from_str(&format!("Invalid resolution: {}", e)))?;
+    let resolution = Resolution::try_from(res).map_err(|e| {
+        JsValue::from_str(&format!("Invalid resolution: {}", e))
+    })?;
 
-    let parent = cell_index
-        .parent(resolution)
-        .ok_or_else(|| JsValue::from_str("Failed to find parent at given resolution"))?;
+    let parent = cell_index.parent(resolution).ok_or_else(|| {
+        JsValue::from_str("Failed to find parent at given resolution")
+    })?;
 
     Ok(JsValue::from_str(&parent.to_string()))
 }
@@ -239,27 +258,36 @@ pub fn cellToParent(h3_index: &str, res: u8) -> Result<JsValue, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn cellToCenterChild(h3Index: &str, res: u8) -> Result<JsValue, JsValue> {
-    let h3_index_u64 = u64::from_str_radix(h3Index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let h3_index_u64 = u64::from_str_radix(h3Index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(h3_index_u64)
         .map_err(|e| JsValue::from_str(&format!("Invalid H3 index: {}", e)))?;
 
-    let resolution = Resolution::try_from(res)
-        .map_err(|e| JsValue::from_str(&format!("Invalid resolution: {}", e)))?;
+    let resolution = Resolution::try_from(res).map_err(|e| {
+        JsValue::from_str(&format!("Invalid resolution: {}", e))
+    })?;
 
-    let center_child = cell_index
-        .center_child(resolution)
-        .ok_or_else(|| JsValue::from_str("Failed to find center child at given resolution"))?;
+    let center_child =
+        cell_index.center_child(resolution).ok_or_else(|| {
+            JsValue::from_str("Failed to find center child at given resolution")
+        })?;
 
     Ok(JsValue::from_str(&center_child.to_string()))
 }
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn latLngToCell(lat: f64, lng: f64, resolution: u8) -> Result<JsValue, JsValue> {
-    let ll = LatLng::new(lat, lng).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let resolution = Resolution::try_from(resolution).map_err(|e| JsValue::from_str(&e.to_string()))?;
+pub fn latLngToCell(
+    lat: f64,
+    lng: f64,
+    resolution: u8,
+) -> Result<JsValue, JsValue> {
+    let ll =
+        LatLng::new(lat, lng).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let resolution = Resolution::try_from(resolution)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
     let cellIndex = ll.to_cell(resolution);
 
     Ok(JsValue::from_str(&cellIndex.to_string()))
@@ -267,23 +295,29 @@ pub fn latLngToCell(lat: f64, lng: f64, resolution: u8) -> Result<JsValue, JsVal
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn cellToLocalIj(h3_origin_index: &str, h3_index: &str) -> Result<JsValue, JsValue> {
-
+pub fn cellToLocalIj(
+    h3_origin_index: &str,
+    h3_index: &str,
+) -> Result<JsValue, JsValue> {
     let h3_origin_index_u64 = u64::from_str_radix(h3_origin_index, 16)
-            .map_err(|e| JsValue::from_str(&format!("Invalid origin hex string: {}", e)))?;
+        .map_err(|e| {
+            JsValue::from_str(&format!("Invalid origin hex string: {}", e))
+        })?;
 
-    let cell_origin_index = CellIndex::try_from(h3_origin_index_u64)
-            .map_err(|e| JsValue::from_str(&format!("Invalid origin H3 index: {}", e)))?;
+    let cell_origin_index =
+        CellIndex::try_from(h3_origin_index_u64).map_err(|e| {
+            JsValue::from_str(&format!("Invalid origin H3 index: {}", e))
+        })?;
 
-
-    let h3_index_u64 = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let h3_index_u64 = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(h3_index_u64)
         .map_err(|e| JsValue::from_str(&format!("Invalid H3 index: {}", e)))?;
 
-
-    let local_ij = cell_index.to_local_ij(cell_origin_index)
+    let local_ij = cell_index
+        .to_local_ij(cell_origin_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
     let coords = local_ij.coord;
@@ -291,23 +325,34 @@ pub fn cellToLocalIj(h3_origin_index: &str, h3_index: &str) -> Result<JsValue, J
     let j = coords.j;
 
     let obj = js_sys::Object::new();
-    js_sys::Reflect::set(&obj, &JsValue::from_str("i"), &JsValue::from(i)).unwrap();
-    js_sys::Reflect::set(&obj, &JsValue::from_str("j"), &JsValue::from(j)).unwrap();
+    js_sys::Reflect::set(&obj, &JsValue::from_str("i"), &JsValue::from(i))
+        .unwrap();
+    js_sys::Reflect::set(&obj, &JsValue::from_str("j"), &JsValue::from(j))
+        .unwrap();
 
     Ok(obj.into())
 }
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn polygonToCells(polygon_js: &JsValue, resolution_js: u8) -> Result<JsValue, JsValue> {
+pub fn polygonToCells(
+    polygon_js: &JsValue,
+    resolution_js: u8,
+) -> Result<JsValue, JsValue> {
     let resolution = Resolution::try_from(resolution_js)
         .map_err(|_| JsValue::from_str("Invalid resolution"))?;
 
     let polygon_coords: Vec<Vec<f64>> = from_value(polygon_js.clone())
-        .map_err(|_| JsValue::from_str("Failed to parse polygon coordinates"))?;
+        .map_err(|_| {
+            JsValue::from_str("Failed to parse polygon coordinates")
+        })?;
 
-    let exterior_coords: Vec<Coord<f64>> = polygon_coords.iter()
-        .map(|pair| Coord { x: pair[1], y: pair[0] })
+    let exterior_coords: Vec<Coord<f64>> = polygon_coords
+        .iter()
+        .map(|pair| Coord {
+            x: pair[1],
+            y: pair[0],
+        })
         .collect();
 
     let polygon = Polygon::new(LineString(exterior_coords), vec![]);
@@ -316,7 +361,8 @@ pub fn polygonToCells(polygon_js: &JsValue, resolution_js: u8) -> Result<JsValue
         .containment_mode(ContainmentMode::ContainsCentroid) // same as h3-js
         .build();
 
-    tiler.add(polygon)
+    tiler
+        .add(polygon)
         .map_err(|_| JsValue::from_str("Failed to add polygon to tiler"))?;
 
     let cells_iter = tiler.into_coverage();
@@ -334,8 +380,9 @@ pub fn polygonToCells(polygon_js: &JsValue, resolution_js: u8) -> Result<JsValue
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn gridDisk(h3_index: &str, k: u32) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -353,8 +400,9 @@ pub fn gridDisk(h3_index: &str, k: u32) -> Result<JsValue, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn gridRing(h3_index: &str, k: u32) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -373,11 +421,13 @@ pub fn gridRing(h3_index: &str, k: u32) -> Result<JsValue, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn gridDistance(origin: &str, destination: &str) -> Result<i32, JsValue> {
-    let origin_index = u64::from_str_radix(origin, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid origin hex string: {}", e)))?;
+    let origin_index = u64::from_str_radix(origin, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid origin hex string: {}", e))
+    })?;
 
-    let dest_index = u64::from_str_radix(destination, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid destination hex string: {}", e)))?;
+    let dest_index = u64::from_str_radix(destination, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid destination hex string: {}", e))
+    })?;
 
     let origin_cell = CellIndex::try_from(origin_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -385,7 +435,8 @@ pub fn gridDistance(origin: &str, destination: &str) -> Result<i32, JsValue> {
     let dest_cell = CellIndex::try_from(dest_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-    let distance = origin_cell.grid_distance(dest_cell)
+    let distance = origin_cell
+        .grid_distance(dest_cell)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
     Ok(distance)
@@ -393,12 +444,17 @@ pub fn gridDistance(origin: &str, destination: &str) -> Result<i32, JsValue> {
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn gridPathCells(origin: &str, destination: &str) -> Result<JsValue, JsValue> {
-    let origin_index = u64::from_str_radix(origin, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid origin hex string: {}", e)))?;
+pub fn gridPathCells(
+    origin: &str,
+    destination: &str,
+) -> Result<JsValue, JsValue> {
+    let origin_index = u64::from_str_radix(origin, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid origin hex string: {}", e))
+    })?;
 
-    let dest_index = u64::from_str_radix(destination, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid destination hex string: {}", e)))?;
+    let dest_index = u64::from_str_radix(destination, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid destination hex string: {}", e))
+    })?;
 
     let origin_cell = CellIndex::try_from(origin_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -412,9 +468,10 @@ pub fn gridPathCells(origin: &str, destination: &str) -> Result<JsValue, JsValue
         .grid_path_cells(dest_cell)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-    let path_cells: Vec<CellIndex> = path_iter
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let path_cells: Vec<CellIndex> =
+        path_iter
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
     for cell in path_cells {
         cells_array.push(&JsValue::from_str(&cell.to_string()));
@@ -425,12 +482,17 @@ pub fn gridPathCells(origin: &str, destination: &str) -> Result<JsValue, JsValue
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn areNeighborCells(origin: &str, destination: &str) -> Result<bool, JsValue> {
-    let origin_index = u64::from_str_radix(origin, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid origin hex string: {}", e)))?;
+pub fn areNeighborCells(
+    origin: &str,
+    destination: &str,
+) -> Result<bool, JsValue> {
+    let origin_index = u64::from_str_radix(origin, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid origin hex string: {}", e))
+    })?;
 
-    let dest_index = u64::from_str_radix(destination, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid destination hex string: {}", e)))?;
+    let dest_index = u64::from_str_radix(destination, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid destination hex string: {}", e))
+    })?;
 
     let origin_cell = CellIndex::try_from(origin_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -438,7 +500,8 @@ pub fn areNeighborCells(origin: &str, destination: &str) -> Result<bool, JsValue
     let dest_cell = CellIndex::try_from(dest_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-    let is_neighbor = origin_cell.is_neighbor_with(dest_cell)
+    let is_neighbor = origin_cell
+        .is_neighbor_with(dest_cell)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
     Ok(is_neighbor)
@@ -448,12 +511,17 @@ pub fn areNeighborCells(origin: &str, destination: &str) -> Result<bool, JsValue
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn cellsToDirectedEdge(origin: &str, destination: &str) -> Result<JsValue, JsValue> {
-    let origin_index = u64::from_str_radix(origin, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid origin hex string: {}", e)))?;
+pub fn cellsToDirectedEdge(
+    origin: &str,
+    destination: &str,
+) -> Result<JsValue, JsValue> {
+    let origin_index = u64::from_str_radix(origin, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid origin hex string: {}", e))
+    })?;
 
-    let dest_index = u64::from_str_radix(destination, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid destination hex string: {}", e)))?;
+    let dest_index = u64::from_str_radix(destination, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid destination hex string: {}", e))
+    })?;
 
     let origin_cell = CellIndex::try_from(origin_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -461,7 +529,8 @@ pub fn cellsToDirectedEdge(origin: &str, destination: &str) -> Result<JsValue, J
     let dest_cell = CellIndex::try_from(dest_index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-    let edge = origin_cell.edge(dest_cell)
+    let edge = origin_cell
+        .edge(dest_cell)
         .ok_or_else(|| JsValue::from_str("Cells are not neighbors"))?;
 
     Ok(JsValue::from_str(&edge.to_string()))
@@ -481,8 +550,9 @@ pub fn isValidDirectedEdge(edge_index: &str) -> bool {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn getDirectedEdgeOrigin(edge_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(edge_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let edge = DirectedEdgeIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -492,9 +562,12 @@ pub fn getDirectedEdgeOrigin(edge_index: &str) -> Result<JsValue, JsValue> {
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn getDirectedEdgeDestination(edge_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(edge_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+pub fn getDirectedEdgeDestination(
+    edge_index: &str,
+) -> Result<JsValue, JsValue> {
+    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let edge = DirectedEdgeIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -505,8 +578,9 @@ pub fn getDirectedEdgeDestination(edge_index: &str) -> Result<JsValue, JsValue> 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn directedEdgeToCells(edge_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(edge_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let edge = DirectedEdgeIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -521,8 +595,9 @@ pub fn directedEdgeToCells(edge_index: &str) -> Result<JsValue, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn originToDirectedEdges(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -543,8 +618,9 @@ pub fn originToDirectedEdges(h3_index: &str) -> Result<JsValue, JsValue> {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn directedEdgeToBoundary(edge_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(edge_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(edge_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let edge = DirectedEdgeIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -571,17 +647,23 @@ pub fn directedEdgeToBoundary(edge_index: &str) -> Result<JsValue, JsValue> {
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn cellToVertex(h3_index: &str, vertex_num: u8) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+pub fn cellToVertex(
+    h3_index: &str,
+    vertex_num: u8,
+) -> Result<JsValue, JsValue> {
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-    let vertex_enum = Vertex::try_from(vertex_num)
-        .map_err(|e| JsValue::from_str(&format!("Invalid vertex number: {}", e)))?;
+    let vertex_enum = Vertex::try_from(vertex_num).map_err(|e| {
+        JsValue::from_str(&format!("Invalid vertex number: {}", e))
+    })?;
 
-    let vertex = cell_index.vertex(vertex_enum)
+    let vertex = cell_index
+        .vertex(vertex_enum)
         .ok_or_else(|| JsValue::from_str("Invalid vertex number"))?;
 
     Ok(JsValue::from_str(&vertex.to_string()))
@@ -590,8 +672,9 @@ pub fn cellToVertex(h3_index: &str, vertex_num: u8) -> Result<JsValue, JsValue> 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn cellToVertexes(h3_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(h3_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(h3_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let cell_index = CellIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -618,8 +701,9 @@ pub fn isValidVertex(vertex_index: &str) -> bool {
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn vertexToLatLng(vertex_index: &str) -> Result<JsValue, JsValue> {
-    let index = u64::from_str_radix(vertex_index, 16)
-        .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+    let index = u64::from_str_radix(vertex_index, 16).map_err(|e| {
+        JsValue::from_str(&format!("Invalid hex string: {}", e))
+    })?;
 
     let vertex = VertexIndex::try_from(index)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -643,8 +727,9 @@ pub fn compactCells(h3_indexes: &JsValue) -> Result<JsValue, JsValue> {
 
     let mut cells: Vec<CellIndex> = Vec::new();
     for idx_str in indexes_array {
-        let index = u64::from_str_radix(&idx_str, 16)
-            .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+        let index = u64::from_str_radix(&idx_str, 16).map_err(|e| {
+            JsValue::from_str(&format!("Invalid hex string: {}", e))
+        })?;
         let cell = CellIndex::try_from(index)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         cells.push(cell);
@@ -663,21 +748,26 @@ pub fn compactCells(h3_indexes: &JsValue) -> Result<JsValue, JsValue> {
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn uncompactCells(h3_indexes: &JsValue, resolution: u8) -> Result<JsValue, JsValue> {
+pub fn uncompactCells(
+    h3_indexes: &JsValue,
+    resolution: u8,
+) -> Result<JsValue, JsValue> {
     let indexes_array: Vec<String> = from_value(h3_indexes.clone())
         .map_err(|_| JsValue::from_str("Failed to parse H3 indexes array"))?;
 
     let mut cells: Vec<CellIndex> = Vec::new();
     for idx_str in indexes_array {
-        let index = u64::from_str_radix(&idx_str, 16)
-            .map_err(|e| JsValue::from_str(&format!("Invalid hex string: {}", e)))?;
+        let index = u64::from_str_radix(&idx_str, 16).map_err(|e| {
+            JsValue::from_str(&format!("Invalid hex string: {}", e))
+        })?;
         let cell = CellIndex::try_from(index)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         cells.push(cell);
     }
 
-    let target_resolution = Resolution::try_from(resolution)
-        .map_err(|e| JsValue::from_str(&format!("Invalid resolution: {}", e)))?;
+    let target_resolution = Resolution::try_from(resolution).map_err(|e| {
+        JsValue::from_str(&format!("Invalid resolution: {}", e))
+    })?;
 
     let uncompacted = CellIndex::uncompact(cells, target_resolution);
 
@@ -694,13 +784,18 @@ pub fn uncompactCells(h3_indexes: &JsValue, resolution: u8) -> Result<JsValue, J
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn getHexagonAreaAvg(resolution: u8, unit: &str) -> Result<f64, JsValue> {
-    let res = Resolution::try_from(resolution)
-        .map_err(|e| JsValue::from_str(&format!("Invalid resolution: {}", e)))?;
+    let res = Resolution::try_from(resolution).map_err(|e| {
+        JsValue::from_str(&format!("Invalid resolution: {}", e))
+    })?;
 
     let area = match unit {
         "km2" => res.area_km2(),
         "m2" => res.area_m2(),
-        _ => return Err(JsValue::from_str("Invalid unit specified. Use 'km2' or 'm2'.")),
+        _ => {
+            return Err(JsValue::from_str(
+                "Invalid unit specified. Use 'km2' or 'm2'.",
+            ))
+        }
     };
 
     Ok(area)
@@ -708,14 +803,22 @@ pub fn getHexagonAreaAvg(resolution: u8, unit: &str) -> Result<f64, JsValue> {
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn getHexagonEdgeLengthAvg(resolution: u8, unit: &str) -> Result<f64, JsValue> {
-    let res = Resolution::try_from(resolution)
-        .map_err(|e| JsValue::from_str(&format!("Invalid resolution: {}", e)))?;
+pub fn getHexagonEdgeLengthAvg(
+    resolution: u8,
+    unit: &str,
+) -> Result<f64, JsValue> {
+    let res = Resolution::try_from(resolution).map_err(|e| {
+        JsValue::from_str(&format!("Invalid resolution: {}", e))
+    })?;
 
     let length = match unit {
         "km" => res.edge_length_km(),
         "m" => res.edge_length_m(),
-        _ => return Err(JsValue::from_str("Invalid unit specified. Use 'km' or 'm'.")),
+        _ => {
+            return Err(JsValue::from_str(
+                "Invalid unit specified. Use 'km' or 'm'.",
+            ))
+        }
     };
 
     Ok(length)
@@ -724,8 +827,9 @@ pub fn getHexagonEdgeLengthAvg(resolution: u8, unit: &str) -> Result<f64, JsValu
 #[allow(non_snake_case)]
 #[wasm_bindgen]
 pub fn getNumCells(resolution: u8) -> Result<f64, JsValue> {
-    let res = Resolution::try_from(resolution)
-        .map_err(|e| JsValue::from_str(&format!("Invalid resolution: {}", e)))?;
+    let res = Resolution::try_from(resolution).map_err(|e| {
+        JsValue::from_str(&format!("Invalid resolution: {}", e))
+    })?;
 
     // cell_count() returns u64, convert to f64 for JavaScript compatibility
     Ok(res.cell_count() as f64)
@@ -733,7 +837,13 @@ pub fn getNumCells(resolution: u8) -> Result<f64, JsValue> {
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
-pub fn greatCircleDistance(lat1: f64, lng1: f64, lat2: f64, lng2: f64, unit: &str) -> Result<f64, JsValue> {
+pub fn greatCircleDistance(
+    lat1: f64,
+    lng1: f64,
+    lat2: f64,
+    lng2: f64,
+    unit: &str,
+) -> Result<f64, JsValue> {
     let point1 = LatLng::new(lat1, lng1)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
     let point2 = LatLng::new(lat2, lng2)
@@ -744,7 +854,11 @@ pub fn greatCircleDistance(lat1: f64, lng1: f64, lat2: f64, lng2: f64, unit: &st
         "km" => point1.distance_km(point2),
         "m" => point1.distance_m(point2),
         "rads" => point1.distance_rads(point2),
-        _ => return Err(JsValue::from_str("Invalid unit specified. Use 'km', 'm', or 'rads'.")),
+        _ => {
+            return Err(JsValue::from_str(
+                "Invalid unit specified. Use 'km', 'm', or 'rads'.",
+            ))
+        }
     };
 
     Ok(distance)
