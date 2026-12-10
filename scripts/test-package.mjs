@@ -25,11 +25,13 @@ try {
   writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }');
   writeFileSync(
     entry,
-    `import { PointIndex, UNITS, cellArea, latLngToCell, type Clusters } from 'h3o-wasm';
+    `import { PointIndex, UNITS, cellArea, latLngToCell, type Clusters, type ViewClusters } from 'h3o-wasm';
 const cell: string = latLngToCell(48.85, 2.35, 5);
 const area: number = cellArea(cell, UNITS.km2);
-const clusters: Clusters = new PointIndex(Float64Array.of(48.85, 2.35)).cluster(5);
-if (clusters.cells[0].toString(16) !== cell || !(area > 0)) throw new Error('wrong result');
+const index = new PointIndex(Float64Array.of(48.85, 2.35));
+const clusters: Clusters = index.cluster(5);
+const view: ViewClusters = index.clusterView([48, 2, 49, 3], 10);
+if (clusters.cells[0].toString(16) !== cell || view.counts[0] !== 1 || !(area > 0)) throw new Error('wrong result');
 console.log('ok');
 `,
   );
