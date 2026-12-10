@@ -8,6 +8,7 @@ use js_sys::Array;
 use geo::{Coord, LineString, Polygon};
 use serde_wasm_bindgen::from_value;
 
+pub mod bulk;
 
 #[allow(non_snake_case)]
 #[wasm_bindgen]
